@@ -38,10 +38,10 @@ Discord Shield combines four coordinated local mechanisms tailored for both the 
 
 On first launch, **Auto-Detect** inspects Windows regional settings and network localization metadata to prioritize the closest matching country profile automatically, then cycles through tuned per-region strategies against the live Discord Gateway API (`https://discord.com/api/v9/gateway`).
 
-### Iran
+### Iran *MAY OR MAY NOT WORK*
 - **Supported Operators:**
   - Telecommunication Company of Iran (TCI / Mokhaberat)
-  - Shatel(-)
+  - Shatel
   - Asiatech
   - Zitel
   - Pars Online
