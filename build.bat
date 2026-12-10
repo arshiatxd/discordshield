@@ -2,29 +2,51 @@
 setlocal
 cd /d "%~dp0"
 
-echo [1/3] Publishing Discord Shield x64 binaries...
+echo [1/4] Publishing Discord Shield x64 binaries...
 dotnet publish "src\DiscordTunnel.csproj" -c Release -r win-x64 --self-contained false -o "publish"
 if errorlevel 1 (
     echo Publish failed.
     exit /b %errorlevel%
 )
 
-echo [2/3] Checking Inno Setup compiler...
+echo [2/4] Checking Inno Setup compiler...
 set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
 
-if exist "%ISCC%" (
-    echo [3/3] Compiling installer wizard...
-    if not exist "releases" mkdir "releases"
-    "%ISCC%" "installer\DiscordShield_Installer.iss"
-    if errorlevel 1 (
-        echo Installer compilation failed.
-        exit /b %errorlevel%
-    )
-    echo Build and packaging completed successfully. Output: releases\Discord Shield Setup.exe
-) else (
+if not exist "%ISCC%" (
     echo Inno Setup 6 compiler not found. Published binaries are available in the publish folder.
+    endlocal
+    exit /b 0
 )
 
+echo [3/4] Compiling installer wizard...
+if not exist "releases" mkdir "releases"
+"%ISCC%" "installer\DiscordShield_Installer.iss"
+if errorlevel 1 (
+    echo Installer compilation failed.
+    exit /b %errorlevel%
+)
+echo Build and packaging completed successfully. Output: releases\Discord Shield Setup.exe
+
+echo [4/4] Copying installer to the desktop...
+call :copy_to_desktop
+
 endlocal
+exit /b 0
+
+:copy_to_desktop
+set "DESKTOP_DIR="
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "[Environment]::GetFolderPath('Desktop')"`) do set "DESKTOP_DIR=%%D"
+if not defined DESKTOP_DIR set "DESKTOP_DIR=%USERPROFILE%\Desktop"
+if not exist "%DESKTOP_DIR%\" (
+    echo Warning: desktop folder not found: %DESKTOP_DIR%
+    exit /b 0
+)
+copy /Y "releases\Discord Shield Setup.exe" "%DESKTOP_DIR%\Discord Shield Setup.exe" >nul
+if errorlevel 1 (
+    echo Warning: could not copy installer to the desktop.
+) else (
+    echo Installer copied to: %DESKTOP_DIR%\Discord Shield Setup.exe
+)
+exit /b 0

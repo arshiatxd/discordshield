@@ -13,7 +13,7 @@ namespace DiscordTunnel.Services
         private const string GatewayUrl = "https://discord.com/api/v9/gateway";
         private const string UpdaterProbeUrl = "https://stable.dl2.discordapp.net/";
         private const string FallbackUpdaterIp = "34.126.226.51";
-        private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DiscordShield/1.0.1";
+        private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DiscordShield/1.0.2";
         private static readonly string[] FallbackCloudflareEdges =
         {
             "162.159.135.232",

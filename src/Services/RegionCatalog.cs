@@ -42,6 +42,24 @@ namespace DiscordTunnel.Services
                     },
                     new()
                     {
+                        Label = "Fixed-Line (Shatel/TCI)",
+                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --blacklist discord-list.txt",
+                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 3 -r 1+s -s 1+s -f -1+s -t 5 -Q rand -n www.arvancloud.ir -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -o 1 -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Mobile (MCI/Irancell)",
+                        EngineArguments = string.Empty,
+                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 3 -r 1+s -s 1:6:4+s -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -o 1 -M h,d -A torst,ssl_err -r 1+s -f -1+s -t 4 -Q rand -n www.aparat.com -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Domestic SNI",
+                        EngineArguments = string.Empty,
+                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 3 -r 1+s -f -1+s -t 6 -Q rand -n www.snapp.ir -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -f -1+s -t 8 -Q rand -n www.aparat.com -M h,d"
+                    },
+                    new()
+                    {
                         Label = "Native Split",
                         EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --blacklist discord-list.txt",
                         ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -r 1+s -s 1+s -M h,d"
@@ -203,7 +221,7 @@ namespace DiscordTunnel.Services
                 cts.CancelAfter(TimeSpan.FromMilliseconds(800));
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, "https://1.1.1.1/cdn-cgi/trace");
-                request.Headers.Add("User-Agent", "DiscordShield/1.0.1");
+                request.Headers.Add("User-Agent", "DiscordShield/1.0.2");
                 using var response = await GeoClient.SendAsync(request, cts.Token).ConfigureAwait(false);
                 string trace = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
 

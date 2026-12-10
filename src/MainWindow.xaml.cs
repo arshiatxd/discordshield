@@ -25,7 +25,7 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "1.0.1";
+        private const string AppVersion = "1.0.2";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
 
@@ -76,13 +76,17 @@ namespace DiscordTunnel
             });
 
             Closing += MainWindow_Closing;
-            Loaded += (_, _) => PlayEntrance();
+            Loaded += (_, _) =>
+            {
+                PlayEntrance();
+                _ = CheckForUpdatesAsync();
+            };
         }
 
         private void Window_MouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.LeftButton != MouseButtonState.Pressed) return;
-            if (OverlayLayer.Visibility == Visibility.Visible || PrivacyModal.Visibility == Visibility.Visible) return;
+            if (OverlayLayer.Visibility == Visibility.Visible || PrivacyModal.Visibility == Visibility.Visible || UpdateModal.Visibility == Visibility.Visible) return;
 
             try { DragMove(); } catch (InvalidOperationException) { }
         }
@@ -94,6 +98,11 @@ namespace DiscordTunnel
             if (PrivacyModal.Visibility == Visibility.Visible)
             {
                 HidePrivacy();
+                e.Handled = true;
+            }
+            else if (UpdateModal.Visibility == Visibility.Visible)
+            {
+                if (!_updateDownloading) HideUpdate();
                 e.Handled = true;
             }
             else if (_openPanel != null)
@@ -162,6 +171,7 @@ namespace DiscordTunnel
             _socksRelay.Dispose();
             _dnsService.Dispose();
             _verifier.Dispose();
+            DisposeUpdater();
         }
 
         private void SetupSystemTray()
