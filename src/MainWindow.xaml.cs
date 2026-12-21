@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -25,7 +26,7 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "1.0.2";
+        private const string AppVersion = "1.0.3";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
 
@@ -53,6 +54,7 @@ namespace DiscordTunnel
         private string _activeRegionCode = string.Empty;
         private string _activeStrategyLabel = string.Empty;
         private string _lastSystemDnsSummary = "pending";
+        private IPEndPoint? _dnsRedirectEndpoint;
         private CancellationTokenSource? _pingCts;
         private CancellationTokenSource? _connectCts;
 
@@ -503,9 +505,21 @@ namespace DiscordTunnel
                     SystemUtilities.FlushDnsCache();
                 }, token);
 
-                var (_, dnsSummary) = await _dnsService.ProbeSystemDnsAsync("discord.com", token);
+                var (systemDnsClean, dnsSummary) = await _dnsService.ProbeSystemDnsAsync("discord.com", token);
                 _lastSystemDnsSummary = dnsSummary;
                 _diagnostics.SetDnsProbe(dnsSummary, _dnsService.LastDohSummary);
+
+                if (!systemDnsClean)
+                {
+                    SetText(StatusSubLabel, "Finding clean DNS route");
+                    _dnsRedirectEndpoint = await _dnsService.ProbeWorkingDnsRedirectAsync("discord.com", token);
+                    _diagnostics.SetDnsRedirect(_dnsRedirectEndpoint != null ? $"{_dnsRedirectEndpoint.Address}:{_dnsRedirectEndpoint.Port}" : "none");
+                }
+                else
+                {
+                    _dnsRedirectEndpoint = null;
+                    _diagnostics.SetDnsRedirect("off (system dns clean)");
+                }
 
                 await EnsureRelayListeningAsync(selected.Code, token);
 
@@ -723,9 +737,15 @@ namespace DiscordTunnel
 
             if (!string.IsNullOrWhiteSpace(strategy.EngineArguments) && File.Exists(_enginePath))
             {
+                string engineArgs = strategy.EngineArguments;
+                if (_dnsRedirectEndpoint != null && !engineArgs.Contains("--dns-addr", StringComparison.OrdinalIgnoreCase))
+                {
+                    engineArgs = $"{engineArgs} --dns-addr {_dnsRedirectEndpoint.Address} --dns-port {_dnsRedirectEndpoint.Port}";
+                }
+
                 try
                 {
-                    var tunnel = Process.Start(CreateHiddenStartInfo(_enginePath, strategy.EngineArguments, redirectOutput: true));
+                    var tunnel = Process.Start(CreateHiddenStartInfo(_enginePath, engineArgs, redirectOutput: true));
                     if (tunnel != null)
                     {
                         tunnel.OutputDataReceived += OnTunnelOutputReceived;

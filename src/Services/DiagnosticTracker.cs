@@ -14,6 +14,7 @@ public sealed class DiagnosticTracker
     private DateTime _startedUtc = DateTime.UtcNow;
     private string _systemDnsStatus = "pending";
     private string _dohStatus = "pending";
+    private string _dnsRedirectStatus = "off";
     private long _totalConnections;
     private long _dohResolutions;
     private long _edgeFallbacks;
@@ -37,6 +38,7 @@ public sealed class DiagnosticTracker
             _startedUtc = DateTime.UtcNow;
             _systemDnsStatus = "pending";
             _dohStatus = "pending";
+            _dnsRedirectStatus = "off";
             _totalConnections = 0;
             _dohResolutions = 0;
             _edgeFallbacks = 0;
@@ -53,6 +55,14 @@ public sealed class DiagnosticTracker
         {
             _systemDnsStatus = string.IsNullOrWhiteSpace(systemDnsStatus) ? "unknown" : systemDnsStatus.Trim();
             _dohStatus = string.IsNullOrWhiteSpace(dohStatus) ? "unknown" : dohStatus.Trim();
+        }
+    }
+
+    public void SetDnsRedirect(string status)
+    {
+        lock (_syncRoot)
+        {
+            _dnsRedirectStatus = string.IsNullOrWhiteSpace(status) ? "off" : status.Trim();
         }
     }
 
@@ -115,6 +125,7 @@ public sealed class DiagnosticTracker
             sb.AppendLine($"Started: {_startedUtc:u}");
             sb.AppendLine($"System DNS: {_systemDnsStatus}");
             sb.AppendLine($"DoH: {_dohStatus}");
+            sb.AppendLine($"DNS Redirect: {_dnsRedirectStatus}");
             sb.AppendLine($"Relay: connections={_totalConnections}, doh={_dohResolutions}, edge_fallback={_edgeFallbacks}");
             string udpErrSuffix = !_udpDesyncActive && _udpDesyncError != 0 ? $", err=0x{_udpDesyncError:x8}" : string.Empty;
             sb.AppendLine($"UDP Desync: {(_udpDesyncActive ? "active" : "inactive")} (packets={_udpDesyncPackets}{udpErrSuffix})");

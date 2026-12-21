@@ -678,7 +678,7 @@
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="Glyph" Text="&#xA9;" Foreground="#80848E" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                     <Grid Margin="4,0,0,0" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="VersionText" Text="v1.0.2" Foreground="#80848E" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                        <TextBlock x:Name="VersionText" Text="v1.0.3" Foreground="#80848E" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                                                         <TextBlock x:Name="Caption" Text="GitHub" Foreground="#8EA1FF" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" Visibility="Hidden"/>
                                                     </Grid>
                                                 </StackPanel>

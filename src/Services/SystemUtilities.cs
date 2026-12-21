@@ -23,7 +23,7 @@ namespace DiscordTunnel.Services
         private const string PacPrefix = "http://127.0.0.1:1085/";
         private const string PacEndpoint = "http://127.0.0.1:1085/discord-shield.pac";
 
-        private static readonly string[] DiscordFlavors = { "Discord", "DiscordPTB", "DiscordCanary" };
+        private static readonly string[] DiscordFlavors = { "Discord", "DiscordPTB", "DiscordCanary", "DiscordDevelopment" };
 
         private static HttpListener? _pacListener;
         private static CancellationTokenSource? _pacCts;
@@ -72,7 +72,7 @@ namespace DiscordTunnel.Services
                     string basePath = Path.Combine(localAppData, flavor);
                     if (!Directory.Exists(basePath)) continue;
 
-                    foreach (string appDir in Directory.GetDirectories(basePath, "app-*"))
+                    foreach (string appDir in EnumerateDiscordClientDirectories(basePath))
                     {
                         try
                         {
@@ -113,7 +113,7 @@ namespace DiscordTunnel.Services
                     string basePath = Path.Combine(localAppData, flavor);
                     if (!Directory.Exists(basePath)) continue;
 
-                    foreach (string appDir in Directory.GetDirectories(basePath, "app-*"))
+                    foreach (string appDir in EnumerateDiscordClientDirectories(basePath))
                     {
                         DeleteFileQuietly(Path.Combine(appDir, "drover.ini"));
                         DeleteFileQuietly(Path.Combine(appDir, "drover-packet.bin"));
@@ -122,6 +122,24 @@ namespace DiscordTunnel.Services
                 }
             }
             catch { }
+        }
+
+        private static System.Collections.Generic.IEnumerable<string> EnumerateDiscordClientDirectories(string basePath)
+        {
+            foreach (string pattern in new[] { "app-*", "phoenix-*" })
+            {
+                string[] dirs;
+                try { dirs = Directory.GetDirectories(basePath, pattern); }
+                catch { continue; }
+
+                foreach (string dir in dirs)
+                {
+                    if (File.Exists(Path.Combine(dir, "Discord.exe")))
+                    {
+                        yield return dir;
+                    }
+                }
+            }
         }
 
         public static void CleanupLegacyArtifacts()
@@ -226,7 +244,7 @@ namespace DiscordTunnel.Services
             "  for (var i = 0; i < domains.length; i++) {\n" +
             "    var d = domains[i];\n" +
             "    if (h === d || dnsDomainIs(h, \".\" + d)) {\n" +
-            "      return \"PROXY 127.0.0.1:1080; SOCKS 127.0.0.1:1080; DIRECT\";\n" +
+            "      return \"PROXY 127.0.0.1:1080; SOCKS5 127.0.0.1:1080; DIRECT\";\n" +
             "    }\n" +
             "  }\n" +
             "  return \"DIRECT\";\n" +

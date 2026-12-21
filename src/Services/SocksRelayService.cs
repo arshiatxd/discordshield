@@ -366,6 +366,13 @@ public sealed class SocksRelayService : IDisposable
         byte[] forwardedRequest;
         if (atyp == 0x01)
         {
+            var rawIpv4 = new IPAddress(addrAndPort.AsSpan(0, 4));
+            if (cmd == 0x01 && CleanDnsService.IsKnownIspBlockIp(rawIpv4))
+            {
+                await WriteSocks5ErrorAsync(clientStream, 0x04, token).ConfigureAwait(false);
+                return null;
+            }
+
             forwardedRequest = new byte[4 + 6];
             forwardedRequest[0] = 0x05;
             forwardedRequest[1] = cmd;
@@ -375,6 +382,13 @@ public sealed class SocksRelayService : IDisposable
         }
         else if (atyp == 0x04)
         {
+            var rawIpv6 = new IPAddress(addrAndPort.AsSpan(0, 16));
+            if (cmd == 0x01 && CleanDnsService.IsKnownIspBlockIp(rawIpv6))
+            {
+                await WriteSocks5ErrorAsync(clientStream, 0x04, token).ConfigureAwait(false);
+                return null;
+            }
+
             forwardedRequest = new byte[4 + 18];
             forwardedRequest[0] = 0x05;
             forwardedRequest[1] = cmd;
@@ -862,6 +876,22 @@ public sealed class SocksRelayService : IDisposable
         }
 
         return ushort.TryParse(authority[(colonIdx + 1)..], out port) && port > 0;
+    }
+
+    private static async Task WriteSocks5ErrorAsync(NetworkStream clientStream, byte replyCode, CancellationToken token)
+    {
+        try
+        {
+            if (clientStream.CanWrite)
+            {
+                byte[] reply = new byte[] { 0x05, replyCode, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
+                await clientStream.WriteAsync(reply, token).ConfigureAwait(false);
+                await clientStream.FlushAsync(token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private static async Task WriteHttpErrorAsync(NetworkStream clientStream, string statusLine, CancellationToken token)

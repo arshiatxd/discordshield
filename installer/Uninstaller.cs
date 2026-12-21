@@ -9,8 +9,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyDescription("Discord Shield Uninstaller")]
 [assembly: AssemblyCompany("Discord Shield Contributors")]
 [assembly: AssemblyProduct("Discord Shield")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyFileVersion("1.0.3.0")]
 
 internal static class Program
 {
@@ -201,11 +201,14 @@ internal static class Program
                 TryDeleteFile(Path.Combine(basePath, "drover-packet.bin"));
                 TryDeleteFile(Path.Combine(basePath, "version.dll"));
 
-                foreach (string appDir in Directory.GetDirectories(basePath, "app-*"))
+                foreach (string pattern in new string[] { "app-*", "phoenix-*" })
                 {
-                    TryDeleteFile(Path.Combine(appDir, "drover.ini"));
-                    TryDeleteFile(Path.Combine(appDir, "drover-packet.bin"));
-                    TryDeleteFile(Path.Combine(appDir, "version.dll"));
+                    foreach (string appDir in Directory.GetDirectories(basePath, pattern))
+                    {
+                        TryDeleteFile(Path.Combine(appDir, "drover.ini"));
+                        TryDeleteFile(Path.Combine(appDir, "drover-packet.bin"));
+                        TryDeleteFile(Path.Combine(appDir, "version.dll"));
+                    }
                 }
             }
 

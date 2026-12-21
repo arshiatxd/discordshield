@@ -85,31 +85,54 @@ public sealed class CleanDnsService : IDisposable
         "104.18.52.172"
     };
 
+    private static readonly IPEndPoint[] NonStandardUdpDnsEndpoints = new[]
+    {
+        new IPEndPoint(IPAddress.Parse("208.67.220.220"), 443),
+        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 443),
+        new IPEndPoint(IPAddress.Parse("77.88.8.8"), 1253),
+        new IPEndPoint(IPAddress.Parse("77.88.8.1"), 1253),
+        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 5353),
+        new IPEndPoint(IPAddress.Parse("208.67.220.220"), 5353),
+        new IPEndPoint(IPAddress.Parse("94.140.14.14"), 5353)
+    };
+
     private static readonly IPEndPoint[] PublicUdpDnsEndpoints = new[]
     {
+        new IPEndPoint(IPAddress.Parse("208.67.220.220"), 443),
+        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 443),
+        new IPEndPoint(IPAddress.Parse("77.88.8.8"), 1253),
+        new IPEndPoint(IPAddress.Parse("77.88.8.1"), 1253),
+        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 5353),
+        new IPEndPoint(IPAddress.Parse("208.67.220.220"), 5353),
+        new IPEndPoint(IPAddress.Parse("94.140.14.14"), 5353),
         new IPEndPoint(IPAddress.Parse("1.1.1.1"), 53),
         new IPEndPoint(IPAddress.Parse("8.8.8.8"), 53),
         new IPEndPoint(IPAddress.Parse("1.0.0.1"), 53),
         new IPEndPoint(IPAddress.Parse("8.8.4.4"), 53),
-        new IPEndPoint(IPAddress.Parse("9.9.9.9"), 53),
-        new IPEndPoint(IPAddress.Parse("77.88.8.8"), 1253),
-        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 5353)
+        new IPEndPoint(IPAddress.Parse("9.9.9.9"), 53)
     };
 
     private static readonly IPEndPoint[] PublicTcpDnsEndpoints = new[]
     {
-        new IPEndPoint(IPAddress.Parse("1.1.1.1"), 53),
-        new IPEndPoint(IPAddress.Parse("8.8.8.8"), 53),
+        new IPEndPoint(IPAddress.Parse("208.67.220.220"), 5353),
+        new IPEndPoint(IPAddress.Parse("94.140.14.14"), 5353),
+        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 5353),
         new IPEndPoint(IPAddress.Parse("77.88.8.8"), 1253),
-        new IPEndPoint(IPAddress.Parse("208.67.222.222"), 5353)
+        new IPEndPoint(IPAddress.Parse("77.88.8.1"), 1253),
+        new IPEndPoint(IPAddress.Parse("1.1.1.1"), 53),
+        new IPEndPoint(IPAddress.Parse("8.8.8.8"), 53)
     };
 
     private static readonly string[] DohEndpoints = new[]
     {
         "https://1.1.1.1/dns-query",
         "https://1.0.0.1/dns-query",
-        "https://8.8.8.8/dns-query"
+        "https://8.8.8.8/dns-query",
+        "https://dns.google/dns-query",
+        "https://dns.adguard-dns.com/dns-query"
     };
+
+    private static readonly IPAddress TurkTelekomBlockIPv6 = IPAddress.Parse("2a01:358:4014:a00::3");
 
     private readonly ConcurrentDictionary<string, (IPAddress[] Ips, DateTimeOffset ExpiresAt)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Lazy<Task<IPAddress[]>>> _inflight = new(StringComparer.OrdinalIgnoreCase);
@@ -158,6 +181,42 @@ public sealed class CleanDnsService : IDisposable
         if (b0 == 198 && b1 == 51 && b2 == 100) return true;
         if (b0 == 203 && b1 == 0 && b2 == 113) return true;
         if (b0 >= 224) return true;
+
+        return false;
+    }
+
+    public static bool IsKnownIspBlockIp(IPAddress address)
+    {
+        if (address is null)
+        {
+            return false;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            return address.Equals(TurkTelekomBlockIPv6);
+        }
+
+        if (address.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return false;
+        }
+
+        Span<byte> bytes = stackalloc byte[4];
+        if (!address.TryWriteBytes(bytes, out _))
+        {
+            return false;
+        }
+
+        if (bytes[0] == 195 && bytes[1] == 175 && bytes[2] == 254 && (bytes[3] == 2 || bytes[3] == 3))
+        {
+            return true;
+        }
+
+        if (bytes[0] == 10 && bytes[1] == 10 && bytes[2] == 34 && bytes[3] >= 34 && bytes[3] <= 36)
+        {
+            return true;
+        }
 
         return false;
     }
@@ -922,6 +981,62 @@ public sealed class CleanDnsService : IDisposable
         return false;
     }
 
+    public async Task<IPEndPoint?> ProbeWorkingDnsRedirectAsync(string host, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var normalized = string.IsNullOrWhiteSpace(host) ? "discord.com" : host.Trim().TrimEnd('.');
+        ushort queryId = (ushort)(((uint)Interlocked.Increment(ref _dnsQueryId) & 0xFFFFu) | 1u);
+        byte[] query = BuildDnsQuery(normalized, queryId);
+
+        using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        raceCts.CancelAfter(TimeSpan.FromMilliseconds(1200));
+
+        var winnerTcs = new TaskCompletionSource<IPEndPoint?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = new List<Task>(NonStandardUdpDnsEndpoints.Length);
+
+        foreach (var endpoint in NonStandardUdpDnsEndpoints)
+        {
+            tasks.Add(ProbeSingleUdpDnsRedirectAsync(endpoint, query, queryId, winnerTcs, raceCts));
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        return winnerTcs.Task.IsCompletedSuccessfully ? winnerTcs.Task.Result : null;
+    }
+
+    private static async Task ProbeSingleUdpDnsRedirectAsync(
+        IPEndPoint endpoint,
+        byte[] query,
+        ushort expectedId,
+        TaskCompletionSource<IPEndPoint?> winnerTcs,
+        CancellationTokenSource raceCts)
+    {
+        var ct = raceCts.Token;
+        try
+        {
+            using var udp = new UdpClient(AddressFamily.InterNetwork);
+            await udp.SendAsync(query, endpoint, ct).ConfigureAwait(false);
+            var response = await udp.ReceiveAsync(ct).ConfigureAwait(false);
+            if (!response.RemoteEndPoint.Address.Equals(endpoint.Address))
+            {
+                return;
+            }
+
+            var parsed = ParseCleanIPv4List(response.Buffer, expectedId);
+            if (parsed.Length > 0 && winnerTcs.TrySetResult(endpoint))
+            {
+                try { raceCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     public async Task<(bool IsClean, string Summary)> ProbeSystemDnsAsync(string host, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -957,7 +1072,7 @@ public sealed class CleanDnsService : IDisposable
                 return (true, "clean");
             }
 
-            return (false, "poisoned (private/reserved IP)");
+            return (false, "poisoned (ISP hijack IP)");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
