@@ -2,14 +2,26 @@
 setlocal
 cd /d "%~dp0"
 
-echo [1/4] Publishing Discord Shield x64 binaries...
+echo [1/5] Publishing Discord Shield x64 binaries...
 dotnet publish "src\DiscordTunnel.csproj" -c Release -r win-x64 --self-contained false -o "publish"
 if errorlevel 1 (
     echo Publish failed.
     exit /b %errorlevel%
 )
 
-echo [2/4] Checking Inno Setup compiler...
+echo [2/5] Compiling uninstaller...
+set "CSC=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if not exist "%CSC%" (
+    echo .NET Framework 4.0 csc.exe not found: %CSC%
+    exit /b 1
+)
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:"src\app.ico" /out:"publish\Uninstall Discord Shield.exe" "installer\Uninstaller.cs"
+if errorlevel 1 (
+    echo Uninstaller compilation failed.
+    exit /b %errorlevel%
+)
+
+echo [3/5] Checking Inno Setup compiler...
 set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
@@ -20,7 +32,7 @@ if not exist "%ISCC%" (
     exit /b 0
 )
 
-echo [3/4] Compiling installer wizard...
+echo [4/5] Compiling installer wizard...
 if not exist "releases" mkdir "releases"
 "%ISCC%" "installer\DiscordShield_Installer.iss"
 if errorlevel 1 (
@@ -29,7 +41,7 @@ if errorlevel 1 (
 )
 echo Build and packaging completed successfully. Output: releases\Discord Shield Setup.exe
 
-echo [4/4] Copying installer to the desktop...
+echo [5/5] Copying installer to the desktop...
 call :copy_to_desktop
 
 endlocal

@@ -2,6 +2,7 @@
 bin/
 obj/
 publish/
+releases/
 [Bb]in/
 [Oo]bj/
 

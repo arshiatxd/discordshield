@@ -113,4 +113,4 @@ Uninstallation terminates background helper processes, stops the `WinDivert` dri
 
 Copyright (c) 2026 Discord Shield Contributors. All rights reserved.
 
-This software is released under the terms of the [MIT License](LICENSE). Third-party core utilities and drivers retain their respective upstream licenses.
+This software is released under the terms of the [MIT License](LICENSE). Third-party core utilities and drivers retain their respective upstream licenses—see [THIRD_PARTY.md](THIRD_PARTY.md) for upstream sources, versions, and SHA-256 checksums.
