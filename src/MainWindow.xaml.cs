@@ -26,7 +26,7 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "1.0.3";
+        private const string AppVersion = "1.0.4";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
 
@@ -349,7 +349,15 @@ namespace DiscordTunnel
             ClosePanel();
             _diagnostics.SetDnsProbe(_lastSystemDnsSummary, _dnsService.LastDohSummary);
             _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
-            _diagnostics.SetUdpDesync(_udpDesync.IsActive, _udpDesync.DesyncedPackets, _udpDesync.LastErrorCode);
+            _diagnostics.SetUdpDesync(
+                _udpDesync.IsActive,
+                _udpDesync.DesyncedPackets,
+                _udpDesync.LastErrorCode,
+                _udpDesync.DiscoveryPackets,
+                _udpDesync.StunPackets,
+                _udpDesync.DtlsPackets,
+                _udpDesync.Ipv6Packets,
+                _udpDesync.DnsRedirectedPackets);
             string report = _diagnostics.BuildReport();
 
             bool copied = false;
@@ -506,10 +514,12 @@ namespace DiscordTunnel
                 }, token);
 
                 var (systemDnsClean, dnsSummary) = await _dnsService.ProbeSystemDnsAsync("discord.com", token);
-                _lastSystemDnsSummary = dnsSummary;
-                _diagnostics.SetDnsProbe(dnsSummary, _dnsService.LastDohSummary);
+                var (mediaDnsClean, mediaDnsSummary) = await _dnsService.ProbeSystemDnsAsync("latency.discord.media", token);
+                bool dnsAllClean = systemDnsClean && mediaDnsClean;
+                _lastSystemDnsSummary = systemDnsClean ? (mediaDnsClean ? dnsSummary : $"media: {mediaDnsSummary}") : dnsSummary;
+                _diagnostics.SetDnsProbe(_lastSystemDnsSummary, _dnsService.LastDohSummary);
 
-                if (!systemDnsClean)
+                if (!dnsAllClean)
                 {
                     SetText(StatusSubLabel, "Finding clean DNS route");
                     _dnsRedirectEndpoint = await _dnsService.ProbeWorkingDnsRedirectAsync("discord.com", token);
@@ -616,8 +626,21 @@ namespace DiscordTunnel
                     {
                         AttachTunnelDriverExitWatcher(_tunnelProcess!);
                     }
-                    bool udpDesyncStarted = _udpDesync.Start(_coreDir);
-                    _diagnostics.SetUdpDesync(udpDesyncStarted || _udpDesync.IsActive, _udpDesync.DesyncedPackets, _udpDesync.LastErrorCode);
+                    bool engineHandlesDns = _dnsRedirectEndpoint != null && connectedEngineEnabled && IsEngineAlive(_tunnelProcess);
+                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, engineHandlesDns ? null : _dnsRedirectEndpoint);
+                    if (_dnsRedirectEndpoint != null && !engineHandlesDns && _udpDesync.DnsRedirectActive)
+                    {
+                        _diagnostics.SetDnsRedirect($"{_dnsRedirectEndpoint.Address}:{_dnsRedirectEndpoint.Port} (voice-layer)");
+                    }
+                    _diagnostics.SetUdpDesync(
+                        udpDesyncStarted || _udpDesync.IsActive,
+                        _udpDesync.DesyncedPackets,
+                        _udpDesync.LastErrorCode,
+                        _udpDesync.DiscoveryPackets,
+                        _udpDesync.StunPackets,
+                        _udpDesync.DtlsPackets,
+                        _udpDesync.Ipv6Packets,
+                        _udpDesync.DnsRedirectedPackets);
                     _ = _dnsService.PrewarmAsync(connectedBackendPort, CancellationToken.None);
                     SystemUtilities.DeployDiscordBridge(_coreDir);
                     SystemUtilities.EnableBrowserProxy();
@@ -827,6 +850,13 @@ namespace DiscordTunnel
                             true,
                             "Kernel driver stopped; proxy active",
                             _tunnelLayerBlocked ? "blocked" : "down");
+                        if (_dnsRedirectEndpoint != null && _udpDesync.IsActive && !_udpDesync.DnsRedirectActive)
+                        {
+                            if (_udpDesync.EnableDnsRedirect(_dnsRedirectEndpoint))
+                            {
+                                _diagnostics.SetDnsRedirect($"{_dnsRedirectEndpoint.Address}:{_dnsRedirectEndpoint.Port} (voice-layer)");
+                            }
+                        }
                         SetPill(true, $"{_activeProfileName}  \u2022  Proxy mode (driver busy)");
                     }
                 });
@@ -858,7 +888,15 @@ namespace DiscordTunnel
                         SystemUtilities.DeployDiscordBridge(_coreDir);
                         long latency = await _verifier.PingAsync(token).ConfigureAwait(false);
                         _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
-                        _diagnostics.SetUdpDesync(_udpDesync.IsActive, _udpDesync.DesyncedPackets, _udpDesync.LastErrorCode);
+                        _diagnostics.SetUdpDesync(
+                            _udpDesync.IsActive,
+                            _udpDesync.DesyncedPackets,
+                            _udpDesync.LastErrorCode,
+                            _udpDesync.DiscoveryPackets,
+                            _udpDesync.StunPackets,
+                            _udpDesync.DtlsPackets,
+                            _udpDesync.Ipv6Packets,
+                            _udpDesync.DnsRedirectedPackets);
                         if (latency <= 0) continue;
 
                         _ = Dispatcher.BeginInvoke(() =>

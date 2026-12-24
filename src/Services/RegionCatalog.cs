@@ -37,13 +37,13 @@ namespace DiscordTunnel.Services
                     new()
                     {
                         Label = "Primary",
-                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --blacklist discord-list.txt",
+                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --port 2053 --port 2083 --port 2087 --port 2096 --port 8443 --blacklist discord-list.txt",
                         ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
                     },
                     new()
                     {
                         Label = "Fixed-Line (Shatel/TCI)",
-                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --blacklist discord-list.txt",
+                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --port 2053 --port 2083 --port 2087 --port 2096 --port 8443 --blacklist discord-list.txt",
                         ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -f -1+s -t 5 -Q rand -n www.arvancloud.ir -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -o 1 -M h,d"
                     },
                     new()
@@ -61,7 +61,7 @@ namespace DiscordTunnel.Services
                     new()
                     {
                         Label = "Native Split",
-                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --blacklist discord-list.txt",
+                        EngineArguments = "-f 2 -e 2 --native-frag --frag-by-sni -q --port 2053 --port 2083 --port 2087 --port 2096 --port 8443 --blacklist discord-list.txt",
                         ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -r 1+s -s 1+s -M h,d"
                     },
                     new()
@@ -79,13 +79,13 @@ namespace DiscordTunnel.Services
                     new()
                     {
                         Label = "Adaptive Disorder",
-                        EngineArguments = "-5 --wrong-chksum --reverse-frag -q --blacklist discord-list.txt",
+                        EngineArguments = "-5 --wrong-chksum --reverse-frag -q --port 2053 --port 2083 --port 2087 --port 2096 --port 8443 --blacklist discord-list.txt",
                         ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -s 1+s -d 3+s -r 1+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d"
                     },
                     new()
                     {
                         Label = "Direct Safe Mode",
-                        EngineArguments = "-9 --fake-gen 10 --reverse-frag -q --blacklist discord-list.txt",
+                        EngineArguments = "-9 --fake-gen 10 --reverse-frag -q --port 2053 --port 2083 --port 2087 --port 2096 --port 8443 --blacklist discord-list.txt",
                         ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -d 2+s -M h,d,r -A torst,ssl_err --fake -1+s --fake-sni speed.cloudflare.com --ttl 7 -A torst,ssl_err -o 1 -r 1+s"
                     }
                 }
@@ -221,7 +221,7 @@ namespace DiscordTunnel.Services
                 cts.CancelAfter(TimeSpan.FromMilliseconds(800));
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, "https://1.1.1.1/cdn-cgi/trace");
-                request.Headers.Add("User-Agent", "DiscordShield/1.0.3");
+                request.Headers.Add("User-Agent", "DiscordShield/1.0.4");
                 using var response = await GeoClient.SendAsync(request, cts.Token).ConfigureAwait(false);
                 string trace = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
 

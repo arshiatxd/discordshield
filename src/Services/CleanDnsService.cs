@@ -96,6 +96,13 @@ public sealed class CleanDnsService : IDisposable
         new IPEndPoint(IPAddress.Parse("94.140.14.14"), 5353)
     };
 
+    private static readonly IPEndPoint[] StandardUdpDnsFallbackEndpoints = new[]
+    {
+        new IPEndPoint(IPAddress.Parse("1.1.1.1"), 53),
+        new IPEndPoint(IPAddress.Parse("8.8.8.8"), 53),
+        new IPEndPoint(IPAddress.Parse("9.9.9.9"), 53)
+    };
+
     private static readonly IPEndPoint[] PublicUdpDnsEndpoints = new[]
     {
         new IPEndPoint(IPAddress.Parse("208.67.220.220"), 443),
@@ -1001,7 +1008,22 @@ public sealed class CleanDnsService : IDisposable
         }
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
-        return winnerTcs.Task.IsCompletedSuccessfully ? winnerTcs.Task.Result : null;
+        if (winnerTcs.Task.IsCompletedSuccessfully && winnerTcs.Task.Result is { } nonStdWinner)
+        {
+            return nonStdWinner;
+        }
+
+        using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        fallbackCts.CancelAfter(TimeSpan.FromMilliseconds(900));
+        var fallbackTcs = new TaskCompletionSource<IPEndPoint?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fallbackTasks = new List<Task>(StandardUdpDnsFallbackEndpoints.Length);
+        foreach (var endpoint in StandardUdpDnsFallbackEndpoints)
+        {
+            fallbackTasks.Add(ProbeSingleUdpDnsRedirectAsync(endpoint, query, queryId, fallbackTcs, fallbackCts));
+        }
+
+        await Task.WhenAll(fallbackTasks).ConfigureAwait(false);
+        return fallbackTcs.Task.IsCompletedSuccessfully ? fallbackTcs.Task.Result : null;
     }
 
     private static async Task ProbeSingleUdpDnsRedirectAsync(

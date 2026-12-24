@@ -20,6 +20,11 @@ public sealed class DiagnosticTracker
     private long _edgeFallbacks;
     private bool _udpDesyncActive;
     private long _udpDesyncPackets;
+    private long _udpDiscoveryPackets;
+    private long _udpStunPackets;
+    private long _udpDtlsPackets;
+    private long _udpIpv6Packets;
+    private long _udpDnsRedirectPackets;
     private int _udpDesyncError;
 
     public void BeginSession(string appVersion, string regionCode, bool isElevated)
@@ -44,6 +49,11 @@ public sealed class DiagnosticTracker
             _edgeFallbacks = 0;
             _udpDesyncActive = false;
             _udpDesyncPackets = 0;
+            _udpDiscoveryPackets = 0;
+            _udpStunPackets = 0;
+            _udpDtlsPackets = 0;
+            _udpIpv6Packets = 0;
+            _udpDnsRedirectPackets = 0;
             _udpDesyncError = 0;
             _steps.Clear();
         }
@@ -102,12 +112,25 @@ public sealed class DiagnosticTracker
         }
     }
 
-    public void SetUdpDesync(bool isActive, long desyncedPackets, int errorCode = 0)
+    public void SetUdpDesync(
+        bool isActive,
+        long desyncedPackets,
+        int errorCode = 0,
+        long discoveryPackets = 0,
+        long stunPackets = 0,
+        long dtlsPackets = 0,
+        long ipv6Packets = 0,
+        long dnsRedirectPackets = 0)
     {
         lock (_syncRoot)
         {
             _udpDesyncActive = isActive;
             _udpDesyncPackets = desyncedPackets;
+            _udpDiscoveryPackets = discoveryPackets;
+            _udpStunPackets = stunPackets;
+            _udpDtlsPackets = dtlsPackets;
+            _udpIpv6Packets = ipv6Packets;
+            _udpDnsRedirectPackets = dnsRedirectPackets;
             _udpDesyncError = isActive ? 0 : errorCode;
         }
     }
@@ -128,7 +151,7 @@ public sealed class DiagnosticTracker
             sb.AppendLine($"DNS Redirect: {_dnsRedirectStatus}");
             sb.AppendLine($"Relay: connections={_totalConnections}, doh={_dohResolutions}, edge_fallback={_edgeFallbacks}");
             string udpErrSuffix = !_udpDesyncActive && _udpDesyncError != 0 ? $", err=0x{_udpDesyncError:x8}" : string.Empty;
-            sb.AppendLine($"UDP Desync: {(_udpDesyncActive ? "active" : "inactive")} (packets={_udpDesyncPackets}{udpErrSuffix})");
+            sb.AppendLine($"UDP Desync: {(_udpDesyncActive ? "active" : "inactive")} (packets={_udpDesyncPackets}, discovery={_udpDiscoveryPackets}, stun={_udpStunPackets}, dtls={_udpDtlsPackets}, v6={_udpIpv6Packets}, dns_redir={_udpDnsRedirectPackets}{udpErrSuffix})");
             sb.AppendLine("Steps:");
 
             if (_steps.Count == 0)
