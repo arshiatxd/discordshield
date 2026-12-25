@@ -218,7 +218,16 @@ public sealed class CleanDnsService : IDisposable
         "cloudflare-ech.com",
         "sentry.io",
         "sentry-cdn.com",
-        "discord-attachments-uploads-prd.storage.googleapis.com"
+        "discord-attachments-uploads-prd.storage.googleapis.com",
+        "telegram.org",
+        "t.me",
+        "telegram.me",
+        "telegra.ph",
+        "telesco.pe",
+        "tdesktop.com",
+        "cdn-telegram.org",
+        "tx.me",
+        "tg.dev"
     };
 
     public static bool IsDiscordManagedDomain(string host)

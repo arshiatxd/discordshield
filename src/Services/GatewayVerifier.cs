@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,7 +15,7 @@ namespace DiscordTunnel.Services
         private const string GatewayUrl = "https://discord.com/api/v9/gateway";
         private const string UpdaterProbeUrl = "https://stable.dl2.discordapp.net/";
         private const string FallbackUpdaterIp = "34.126.226.51";
-        private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DiscordShield/2.0.2";
+        private const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DiscordShield/2.0.3";
         private static readonly string[] FallbackCloudflareEdges =
         {
             "162.159.135.232",
@@ -22,10 +24,12 @@ namespace DiscordTunnel.Services
             "162.159.138.232"
         };
 
+        private readonly CleanDnsService _dnsService;
         private readonly HttpClient _proxied;
 
-        public GatewayVerifier()
+        public GatewayVerifier(CleanDnsService dnsService)
         {
+            _dnsService = dnsService ?? throw new ArgumentNullException(nameof(dnsService));
             _proxied = new HttpClient(new SocketsHttpHandler
             {
                 Proxy = new WebProxy("socks5://127.0.0.1:1080"),
@@ -37,7 +41,11 @@ namespace DiscordTunnel.Services
             };
         }
 
-        public async Task<(bool Success, long LatencyMs, string Detail)> VerifyAsync(int maxAttempts, CancellationToken token)
+        public async Task<(bool Success, long LatencyMs, string Detail, bool DirectVerified)> VerifyAsync(
+            int maxAttempts,
+            CancellationToken token,
+            bool verifyDirectEngine = false,
+            int backendSocksPort = 0)
         {
             string lastDetail = "Discord Gateway unreachable (network filtered)";
 
@@ -47,19 +55,39 @@ namespace DiscordTunnel.Services
 
                 var gatewayTask = MeasureGatewayAsync(token, attempt);
                 var updaterTask = VerifyUpdaterReachableAsync(token);
-                await Task.WhenAll(gatewayTask, updaterTask).ConfigureAwait(false);
+                var directTask = verifyDirectEngine
+                    ? VerifyDirectKernelGatewayAsync(backendSocksPort, token)
+                    : Task.FromResult(false);
+                await Task.WhenAll(gatewayTask, updaterTask, directTask).ConfigureAwait(false);
 
                 long latency = gatewayTask.Result;
                 bool updaterOk = updaterTask.Result;
+                bool directOk = directTask.Result;
 
                 if (latency > 0 && updaterOk)
                 {
-                    return (true, latency, "Gateway and Updater verified");
-                }
+                    if (!verifyDirectEngine)
+                    {
+                        return (true, latency, "Gateway and Updater verified", false);
+                    }
 
-                lastDetail = latency > 0
-                    ? "Discord Updater CDN unreachable (stable.dl2.discordapp.net)"
-                    : "Discord Gateway unreachable (network filtered)";
+                    if (directOk)
+                    {
+                        return (true, latency, "Gateway, Updater and Kernel verified", true);
+                    }
+
+                    lastDetail = "Relay ok, direct kernel bypass blocked";
+                    if (attempt >= maxAttempts)
+                    {
+                        return (false, latency, lastDetail, false);
+                    }
+                }
+                else
+                {
+                    lastDetail = latency > 0
+                        ? "Discord Updater CDN unreachable (stable.dl2.discordapp.net)"
+                        : "Discord Gateway unreachable (network filtered)";
+                }
 
                 if (attempt < maxAttempts)
                 {
@@ -67,11 +95,91 @@ namespace DiscordTunnel.Services
                 }
             }
 
-            return (false, 0, lastDetail);
+            return (false, 0, lastDetail, false);
         }
 
         public async Task<long> PingAsync(CancellationToken token) =>
             await MeasureGatewayAsync(token, 1).ConfigureAwait(false);
+
+        private async Task<bool> VerifyDirectKernelGatewayAsync(int backendSocksPort, CancellationToken token)
+        {
+            var candidates = new List<IPAddress>(4);
+            try
+            {
+                var resolved = await _dnsService.ResolveIPv4CandidatesAsync("discord.com", backendSocksPort, token).ConfigureAwait(false);
+                for (int i = 0; i < resolved.Length && candidates.Count < 2; i++)
+                {
+                    if (resolved[i].AddressFamily == AddressFamily.InterNetwork && !CleanDnsService.IsPoisonedOrInvalidIPv4(resolved[i]))
+                    {
+                        candidates.Add(resolved[i]);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch { }
+
+            if (candidates.Count == 0)
+            {
+                for (int i = 0; i < 2 && i < FallbackCloudflareEdges.Length; i++)
+                {
+                    if (IPAddress.TryParse(FallbackCloudflareEdges[i], out var ip))
+                    {
+                        candidates.Add(ip);
+                    }
+                }
+            }
+
+            foreach (var targetIp in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    using var directClient = new HttpClient(new SocketsHttpHandler
+                    {
+                        UseProxy = false,
+                        ConnectTimeout = TimeSpan.FromSeconds(2.6),
+                        ConnectCallback = async (ctx, ct) =>
+                        {
+                            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)
+                            {
+                                NoDelay = true
+                            };
+                            try
+                            {
+                                await socket.ConnectAsync(targetIp, ctx.DnsEndPoint.Port, ct).ConfigureAwait(false);
+                                return new NetworkStream(socket, ownsSocket: true);
+                            }
+                            catch
+                            {
+                                socket.Dispose();
+                                throw;
+                            }
+                        }
+                    })
+                    {
+                        Timeout = TimeSpan.FromSeconds(3.8)
+                    };
+
+                    using var request = new HttpRequestMessage(HttpMethod.Get, GatewayUrl);
+                    request.Headers.Add("User-Agent", UserAgent);
+                    using var response = await directClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode) continue;
+
+                    string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                    if (IsGatewayPayload(body)) return true;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch { }
+            }
+
+            return false;
+        }
 
         private async Task<long> MeasureGatewayAsync(CancellationToken token, int attempt)
         {

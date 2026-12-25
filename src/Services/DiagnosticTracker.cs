@@ -60,6 +60,9 @@ public sealed class DiagnosticTracker
     private long _udpDtlsPackets;
     private long _udpIpv6Packets;
     private int _udpDesyncError;
+    private string _bridgeStatus = "pending";
+    private string _routeMemoryStatus = "none";
+    private string _auxRelayStatus = string.Empty;
 
     public void SetCoreDirectory(string coreDir)
     {
@@ -104,6 +107,9 @@ public sealed class DiagnosticTracker
             _udpDtlsPackets = 0;
             _udpIpv6Packets = 0;
             _udpDesyncError = 0;
+            _bridgeStatus = "pending";
+            _routeMemoryStatus = "none";
+            _auxRelayStatus = string.Empty;
             _steps.Clear();
         }
         RecordEvent("SESSION", $"start region={regionCode} network={networkType} custom={customProxy}");
@@ -197,6 +203,30 @@ public sealed class DiagnosticTracker
             _udpDtlsPackets = dtlsPackets;
             _udpIpv6Packets = ipv6Packets;
             _udpDesyncError = isActive ? 0 : errorCode;
+        }
+    }
+
+    public void SetBridgeStatus(string status)
+    {
+        lock (_syncRoot)
+        {
+            _bridgeStatus = string.IsNullOrWhiteSpace(status) ? "unknown" : Sanitize(status);
+        }
+    }
+
+    public void SetRouteMemoryStatus(string status)
+    {
+        lock (_syncRoot)
+        {
+            _routeMemoryStatus = string.IsNullOrWhiteSpace(status) ? "none" : Sanitize(status);
+        }
+    }
+
+    public void SetAuxRelayStatus(string status)
+    {
+        lock (_syncRoot)
+        {
+            _auxRelayStatus = string.IsNullOrWhiteSpace(status) ? string.Empty : Sanitize(status);
         }
     }
 
@@ -310,6 +340,9 @@ public sealed class DiagnosticTracker
             string udpErrSuffix = !_udpDesyncActive && _udpDesyncError != 0 ? $", err=0x{_udpDesyncError:x8}" : string.Empty;
             string mode = _udpDtlsOnly ? "dtls" : "full";
             sb.AppendLine($"UDP Desync: {(_udpDesyncActive ? "active" : "inactive")} (mode={mode}, packets={_udpDesyncPackets}, discovery={_udpDiscoveryPackets}, stun={_udpStunPackets}, dtls={_udpDtlsPackets}, v6={_udpIpv6Packets}{udpErrSuffix})");
+            sb.AppendLine($"Discord Bridge: {_bridgeStatus}");
+            sb.AppendLine($"Route Memory: {_routeMemoryStatus}");
+            if (_auxRelayStatus.Length > 0) sb.AppendLine($"Aux Relay: {_auxRelayStatus}");
 
             lock (GlobalLock)
             {

@@ -22,10 +22,14 @@ import com.discordshield.app.data.PreferencesStore
 import com.discordshield.app.engine.CleanDnsService
 import com.discordshield.app.engine.DiagnosticTracker
 import com.discordshield.app.engine.GatewayVerifier
+import com.discordshield.app.engine.NetworkWatcher
 import com.discordshield.app.engine.ProxyTransportKind
 import com.discordshield.app.engine.ProxyUriParser
 import com.discordshield.app.engine.RegionCatalog
+import com.discordshield.app.engine.RouteMemory
 import com.discordshield.app.engine.SocksRelayServer
+import com.discordshield.app.engine.TelegramMtProxyRelay
+import com.discordshield.app.engine.VoiceDecoyBuilder
 import com.discordshield.app.engine.XrayRunner
 import com.discordshield.app.model.BypassStrategy
 import com.discordshield.app.model.ConnectionPhase
@@ -59,6 +63,9 @@ class DiscordShieldVpnService : VpnService() {
     private val diagnostics = DiagnosticTracker()
     private val xrayRunner = XrayRunner()
     private lateinit var prefs: PreferencesStore
+    private lateinit var routeMemory: RouteMemory
+    private lateinit var networkWatcher: NetworkWatcher
+    private lateinit var telegramRelay: TelegramMtProxyRelay
 
     private var socksRelay: SocksRelayServer? = null
     private var tunFd: ParcelFileDescriptor? = null
@@ -66,10 +73,22 @@ class DiscordShieldVpnService : VpnService() {
     private var tunnelThread: Thread? = null
     private var connectJob: Job? = null
     private var pingJob: Job? = null
+    private var recoverJob: Job? = null
+    private var networkSwitchJob: Job? = null
+    @Volatile private var activeRegionCode: String = ""
+    @Volatile private var activeStrategyLabel: String = ""
+    @Volatile private var activeNetworkKey: String = ""
+    @Volatile private var lastAutoRecoverMs: Long = 0L
+    @Volatile private var isCustomSession: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         prefs = PreferencesStore(this)
+        routeMemory = RouteMemory(prefs.routeMemoryJson)
+        telegramRelay = TelegramMtProxyRelay(cacheDir) { protect(it) }
+        networkWatcher = NetworkWatcher(this) { isCellular, newKey ->
+            onPhysicalNetworkChanged(isCellular, newKey)
+        }
         ensureNotificationChannel()
         _uiState.update {
             val reg = RegionCatalog.find(prefs.selectedRegionCode)
@@ -114,7 +133,10 @@ class DiscordShieldVpnService : VpnService() {
 
     override fun onDestroy() {
         pingJob?.cancel()
+        recoverJob?.cancel()
+        networkSwitchJob?.cancel()
         connectJob?.cancel()
+        networkWatcher.stop()
         stopEnginesSync()
         serviceScope.cancel()
         super.onDestroy()
@@ -141,6 +163,10 @@ class DiscordShieldVpnService : VpnService() {
         val isCellular = isOnCellularNetwork()
         val networkLabel = if (isCellular) "Cellular" else "Wi-Fi"
         val customEnabled = prefs.customProxyEnabled && prefs.customProxyUri.isNotBlank()
+        isCustomSession = customEnabled
+        activeNetworkKey = networkWatcher.currentKey()
+        activeRegionCode = selected.code
+        activeStrategyLabel = ""
 
         _uiState.update {
             it.copy(
@@ -161,7 +187,7 @@ class DiscordShieldVpnService : VpnService() {
             try {
                 stopEnginesSync()
                 dnsService.clearCache()
-                val relay = ensureRelayStarted()
+                val relay = ensureRelayStarted(selected.code)
 
                 var connected = false
                 var latency = 0L
@@ -244,7 +270,7 @@ class DiscordShieldVpnService : VpnService() {
                     }
                 } else {
                     diagnostics.beginSession(BuildConfig.VERSION_NAME, selected.code, splitTunnel, networkLabel, "off")
-                    val queue = buildStrategyQueue(selected, isCellular)
+                    val queue = buildStrategyQueue(selected, isCellular, activeNetworkKey)
                     val multiStep = queue.size > 1
 
                     for ((index, pair) in queue.withIndex()) {
@@ -293,10 +319,16 @@ class DiscordShieldVpnService : VpnService() {
                         if (result.success) {
                             connected = true
                             latency = result.latencyMs
+                            activeRegionCode = region.code
+                            activeStrategyLabel = strategy.label
+                            routeMemory.recordSuccess(activeNetworkKey, region.code, strategy.label)
+                            prefs.routeMemoryJson = routeMemory.toJson()
                             activeProfile = if (isAuto) "Auto (${region.shortName})" else "${region.shortName} \u2022 ${strategy.label}"
                             break
                         } else {
                             failure = result.detail
+                            routeMemory.recordFailure(activeNetworkKey, region.code, strategy.label)
+                            prefs.routeMemoryJson = routeMemory.toJson()
                             stopByeDpiSync()
                             delay(200L)
                         }
@@ -324,6 +356,10 @@ class DiscordShieldVpnService : VpnService() {
 
                 startVpnTunnel(splitTunnel)
                 recordRelayDiagnostics(relay)
+                if (!customEnabled) {
+                    telegramRelay.startBackgroundProbe(serviceScope, LOCAL_SOCKS_PORT)
+                    networkWatcher.start()
+                }
 
                 val pillLabel = if (customEnabled) "$activeProfile  \u2022  Active" else "$activeProfile  \u2022  Bypass active"
                 _uiState.update {
@@ -523,34 +559,122 @@ class DiscordShieldVpnService : VpnService() {
         )
     }
 
+    private fun onPhysicalNetworkChanged(isCellular: Boolean, newKey: String) {
+        if (isCustomSession || _uiState.value.phase != ConnectionPhase.CONNECTED) return
+        networkSwitchJob?.cancel()
+        networkSwitchJob = serviceScope.launch {
+            delay(1500L)
+            if (_uiState.value.phase != ConnectionPhase.CONNECTED || isCustomSession) return@launch
+            activeNetworkKey = newKey
+            dnsService.clearCache()
+            val ping = verifier.ping()
+            if (ping > 0L) return@launch
+            DiagnosticTracker.recordEvent("NET", "switch recovery network=$newKey cell=$isCellular")
+            hotSwapBackendForNetwork(isCellular, newKey)
+        }
+    }
+
+    private suspend fun hotSwapBackendForNetwork(isCellular: Boolean, networkKey: String) {
+        if (recoverJob?.isActive == true) return
+        val relay = socksRelay ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoRecoverMs < 15_000L) return
+        lastAutoRecoverMs = now
+        val selected = RegionCatalog.find(prefs.selectedRegionCode)
+        val queue = buildStrategyQueue(selected, isCellular, networkKey)
+        for ((region, strategy) in queue) {
+            if (_uiState.value.phase != ConnectionPhase.CONNECTED || isCustomSession) return
+            val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
+            val fullArgs = buildList {
+                add(strategy.proxyArgs.first())
+                add("-i")
+                add("127.0.0.1")
+                add("-p")
+                add(backendPort.toString())
+                addAll(strategy.proxyArgs.drop(1))
+            }.toTypedArray()
+
+            startByeDpi(fullArgs)
+            val alive = waitForLoopbackPort(backendPort, 1400L)
+            if (!alive) {
+                stopByeDpiSync()
+                continue
+            }
+            relay.setBackendPort(backendPort)
+            val result = verifier.verify(1)
+            if (result.success) {
+                activeRegionCode = region.code
+                activeStrategyLabel = strategy.label
+                routeMemory.recordSuccess(networkKey, region.code, strategy.label)
+                prefs.routeMemoryJson = routeMemory.toJson()
+                val label = if (selected.code == RegionCatalog.AUTO_CODE) {
+                    "Auto (${region.shortName})"
+                } else {
+                    "${region.shortName} \u2022 ${strategy.label}"
+                }
+                _uiState.update {
+                    if (it.phase != ConnectionPhase.CONNECTED) it else it.copy(
+                        latencyMs = result.latencyMs,
+                        activeProfileName = label,
+                        pillText = "$label  \u2022  Bypass active",
+                        subStatusText = "Gateway verified  \u2022  ${result.latencyMs} ms latency"
+                    )
+                }
+                DiagnosticTracker.recordEvent("RECOVER", "hot-swap ok ${region.code}/${strategy.label} ${result.latencyMs}ms")
+                return
+            }
+            routeMemory.recordFailure(networkKey, region.code, strategy.label)
+            prefs.routeMemoryJson = routeMemory.toJson()
+            stopByeDpiSync()
+        }
+    }
+
     private fun startBackgroundPing(activeProfile: String) {
         pingJob?.cancel()
         pingJob = serviceScope.launch {
+            var consecutiveFailures = 0
             while (true) {
                 delay(15_000L)
                 if (_uiState.value.phase != ConnectionPhase.CONNECTED) break
                 val latency = verifier.ping()
                 socksRelay?.let { recordRelayDiagnostics(it) }
-                if (latency > 0) {
-                    _uiState.update {
-                        if (it.phase != ConnectionPhase.CONNECTED) it else it.copy(
-                            latencyMs = latency,
-                            subStatusText = "Gateway verified  \u2022  $latency ms latency"
-                        )
+                if (latency <= 0) {
+                    consecutiveFailures++
+                    val now = System.currentTimeMillis()
+                    if (consecutiveFailures >= 2 && !isCustomSession && now - lastAutoRecoverMs >= 60_000L) {
+                        consecutiveFailures = 0
+                        routeMemory.recordFailure(activeNetworkKey, activeRegionCode, activeStrategyLabel)
+                        prefs.routeMemoryJson = routeMemory.toJson()
+                        dnsService.clearCache()
+                        DiagnosticTracker.recordEvent("RECOVER", "stall detected on $activeRegionCode/$activeStrategyLabel")
+                        recoverJob = serviceScope.launch {
+                            hotSwapBackendForNetwork(isOnCellularNetwork(), activeNetworkKey)
+                        }
                     }
-                    updateNotification(
-                        "Connected \u2022 $latency ms",
-                        "$activeProfile \u2022 Tap Disconnect to stop",
-                        includeDisconnect = true
+                    continue
+                }
+                consecutiveFailures = 0
+                _uiState.update {
+                    if (it.phase != ConnectionPhase.CONNECTED) it else it.copy(
+                        latencyMs = latency,
+                        subStatusText = "Gateway verified  \u2022  $latency ms latency"
                     )
                 }
+                updateNotification(
+                    "Connected \u2022 $latency ms",
+                    "$activeProfile \u2022 Tap Disconnect to stop",
+                    includeDisconnect = true
+                )
             }
         }
     }
 
     private fun disconnect(subStatus: String) {
         pingJob?.cancel()
+        recoverJob?.cancel()
+        networkSwitchJob?.cancel()
         connectJob?.cancel()
+        networkWatcher.stop()
         serviceScope.launch {
             stopEnginesSync()
             _uiState.update {
@@ -571,10 +695,18 @@ class DiscordShieldVpnService : VpnService() {
         }
     }
 
-    private fun ensureRelayStarted(): SocksRelayServer {
+    private fun ensureRelayStarted(regionCode: String): SocksRelayServer {
         socksRelay?.let { return it }
-        val quic = loadAssetOrFallback("drover-packet.bin", 1200)
-        val stun = loadAssetOrFallback("stun.bin", 100)
+        val quic = try {
+            VoiceDecoyBuilder.buildQuicInitial(VoiceDecoyBuilder.pickSniForRegion(regionCode))
+        } catch (_: Throwable) {
+            loadAssetOrFallback("drover-packet.bin", 1200)
+        }
+        val stun = try {
+            VoiceDecoyBuilder.buildStunBindingRequest()
+        } catch (_: Throwable) {
+            loadAssetOrFallback("stun.bin", 100)
+        }
         val dtls = loadAssetOrFallback("dtls_clienthello_w3_org.bin", 226)
         return SocksRelayServer(
             dnsService = dnsService,
@@ -583,7 +715,8 @@ class DiscordShieldVpnService : VpnService() {
             stunDecoy = stun,
             dtlsDecoy = dtls,
             socketProtector = { protect(it) },
-            datagramProtector = { protect(it) }
+            datagramProtector = { protect(it) },
+            telegramRelay = telegramRelay
         ).also {
             it.start()
             socksRelay = it
@@ -620,6 +753,8 @@ class DiscordShieldVpnService : VpnService() {
     }
 
     private fun stopEnginesSync() {
+        telegramRelay.stop()
+        networkWatcher.stop()
         try {
             TProxyNative.stopTunnel()
         } catch (_: Throwable) {
@@ -643,7 +778,8 @@ class DiscordShieldVpnService : VpnService() {
 
     private suspend fun buildStrategyQueue(
         selected: RegionOption,
-        preferCellular: Boolean
+        preferCellular: Boolean,
+        networkKey: String = ""
     ): List<Pair<RegionOption, BypassStrategy>> {
         val regions = if (selected.code == RegionCatalog.AUTO_CODE) {
             _uiState.update { it.copy(subStatusText = "Detecting your network") }
@@ -651,9 +787,21 @@ class DiscordShieldVpnService : VpnService() {
         } else {
             listOf(selected)
         }
-        return regions.flatMap { region ->
+        val list = regions.flatMap { region ->
             RegionCatalog.orderedStrategies(region, preferCellular).map { region to it }
+        }.toMutableList()
+        val remembered = routeMemory.getRemembered(networkKey)
+        if (remembered != null) {
+            val idx = list.indexOfFirst { (region, strategy) ->
+                region.code.equals(remembered.regionCode, ignoreCase = true) &&
+                    strategy.label == remembered.strategyLabel
+            }
+            if (idx > 0) {
+                val promoted = list.removeAt(idx)
+                list.add(0, promoted)
+            }
         }
+        return list
     }
 
     private fun isPackageInstalled(pkg: String): Boolean {
@@ -827,7 +975,18 @@ class DiscordShieldVpnService : VpnService() {
             "com.yandex.browser",
             "com.mi.globalbrowser",
             "com.android.browser",
-            "com.huawei.browser"
+            "com.huawei.browser",
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.thunderdog.challegram",
+            "org.telegram.plus",
+            "tw.nekomimi.nekogram",
+            "com.exteragram.messenger",
+            "nekox.messenger",
+            "xyz.nextalone.nagram",
+            "uz.unnarsx.cherrygram",
+            "com.radolyn.ayugram",
+            "ir.ilmili.telegraph"
         )
     }
 

@@ -111,7 +111,7 @@ public sealed class UdpDesyncService : IDisposable
 
     public int LastErrorCode => Volatile.Read(ref _lastErrorCode);
 
-    public bool Start(string coreDir, bool dtlsOnly = false)
+    public bool Start(string coreDir, bool dtlsOnly = false, string regionCode = "GL")
     {
         lock (_syncRoot)
         {
@@ -125,9 +125,25 @@ public sealed class UdpDesyncService : IDisposable
                 return false;
             }
 
-            _quicDecoyPayload = LoadPayload(coreDir, "drover-packet.bin", 64, 1400) ?? BuildFallbackQuicPayload();
+            byte[]? builtQuic = null;
+            byte[]? builtStun = null;
+            try
+            {
+                builtQuic = VoiceDecoyBuilder.BuildQuicInitial(VoiceDecoyBuilder.PickSniForRegion(regionCode));
+                if (builtQuic.Length != 1200) builtQuic = null;
+            }
+            catch { }
+
+            try
+            {
+                builtStun = VoiceDecoyBuilder.BuildStunBindingRequest();
+                if (builtStun.Length < 20 || builtStun.Length > 512) builtStun = null;
+            }
+            catch { }
+
+            _quicDecoyPayload = builtQuic ?? LoadPayload(coreDir, "drover-packet.bin", 64, 1400) ?? BuildFallbackQuicPayload();
             _dtlsDecoyPayload = LoadPayload(coreDir, "dtls_clienthello_w3_org.bin", 48, 1400) ?? Array.Empty<byte>();
-            _stunDecoyPayload = LoadPayload(coreDir, "stun.bin", 20, 512) ?? StunDecoyPayload;
+            _stunDecoyPayload = builtStun ?? LoadPayload(coreDir, "stun.bin", 20, 512) ?? StunDecoyPayload;
 
             Interlocked.Exchange(ref _desyncedPackets, 0);
             Interlocked.Exchange(ref _discoveryPackets, 0);

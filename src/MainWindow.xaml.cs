@@ -32,7 +32,7 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "2.0.2";
+        private const string AppVersion = "2.0.3";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
         private const string RegistryMinimizeToTrayValue = "MinimizeToTray";
@@ -63,7 +63,9 @@ namespace DiscordTunnel
         private readonly CleanDnsService _dnsService = new();
         private readonly SocksRelayService _socksRelay;
         private readonly DiagnosticTracker _diagnostics = new();
-        private readonly GatewayVerifier _verifier = new();
+        private readonly GatewayVerifier _verifier;
+        private readonly RouteMemoryService _routeMemory = new();
+        private readonly TelegramMtProxyService _telegramProxy;
         private readonly UdpDesyncService _udpDesync = new();
         private readonly DnsGateService _dnsGate;
         private readonly CustomProxyService _customProxy = new();
@@ -93,6 +95,8 @@ namespace DiscordTunnel
         private string _activeProfileName = "Auto-Detect";
         private string _activeRegionCode = string.Empty;
         private string _activeStrategyLabel = string.Empty;
+        private string _currentNetworkKey = string.Empty;
+        private DateTime _lastAutoRecoverUtc = DateTime.MinValue;
         private string _lastSystemDnsSummary = "pending";
         private IPEndPoint? _dnsRedirectEndpoint;
         private CancellationTokenSource? _pingCts;
@@ -101,7 +105,9 @@ namespace DiscordTunnel
         public MainWindow(string? initialImportArg = null)
         {
             _pendingImportArg = initialImportArg;
-            _socksRelay = new SocksRelayService(_dnsService, 1080);
+            _verifier = new GatewayVerifier(_dnsService);
+            _telegramProxy = new TelegramMtProxyService(status => _diagnostics.SetAuxRelayStatus(status));
+            _socksRelay = new SocksRelayService(_dnsService, 1080, _telegramProxy);
             _dnsGate = new DnsGateService(_dnsService);
 
             InitializeComponent();
@@ -1011,9 +1017,12 @@ namespace DiscordTunnel
             bool isElevated = IsProcessElevated();
             bool isCellular = SystemUtilities.IsCellularOrTetheredNetwork();
             string networkLabel = isCellular ? "Cellular/Tethered" : "Broadband/Wi-Fi";
+            _currentNetworkKey = RouteMemoryService.ComputeCurrentNetworkKey(isCellular);
             bool customMode = IsCustomProxyConfigured();
             _lastSystemDnsSummary = "pending";
             _diagnostics.BeginSession(AppVersion, selected.Code, isElevated, networkLabel, customMode ? "enabled" : "off");
+            var rememberedInfo = _routeMemory.GetRemembered(_currentNetworkKey);
+            _diagnostics.SetRouteMemoryStatus(rememberedInfo is { } ri ? $"{ri.RegionCode}/{ri.StrategyLabel}" : "none");
 
             try
             {
@@ -1021,16 +1030,18 @@ namespace DiscordTunnel
 
                 if (!File.Exists(_enginePath) || !File.Exists(_proxyPath)) InitializeCoreEngine();
 
+                string bridgeStatus = "pending";
                 await Task.Run(() =>
                 {
                     StopProcessesAndDriverSync();
                     _socksRelay.Stop();
                     _dnsService.ClearCache();
                     SystemUtilities.CleanupLegacyArtifacts();
-                    SystemUtilities.DeployDiscordBridge(_coreDir);
+                    bridgeStatus = SystemUtilities.DeployDiscordBridge(_coreDir);
                     Thread.Sleep(200);
                     SystemUtilities.FlushDnsCache();
                 }, token);
+                _diagnostics.SetBridgeStatus(bridgeStatus);
 
                 if (customMode)
                 {
@@ -1092,7 +1103,7 @@ namespace DiscordTunnel
                         _activeRegionCode = "CUSTOM";
                         _activeStrategyLabel = parsed.ProtocolLabel;
                         _activeProfileName = $"Custom Proxy ({parsed.ProtocolLabel})";
-                        SystemUtilities.DeployDiscordBridge(_coreDir);
+                        _diagnostics.SetBridgeStatus(SystemUtilities.DeployDiscordBridge(_coreDir));
                         SystemUtilities.EnableBrowserProxy();
                         SetUiState(true, customResult.LatencyMs, _activeProfileName);
                         StartBackgroundPing();
@@ -1173,7 +1184,11 @@ namespace DiscordTunnel
                     }
 
                     ConnectBtn.Content = "Verifying...";
-                    var result = await _verifier.VerifyAsync(multiStep ? 1 : 3, token);
+                    var result = await _verifier.VerifyAsync(
+                        multiStep ? 1 : 3,
+                        token,
+                        verifyDirectEngine: engineAlive,
+                        backendSocksPort: backendPort);
                     stepWatch.Stop();
 
                     if (_tunnelLayerBlocked && IsEngineAlive(_tunnelProcess))
@@ -1185,7 +1200,7 @@ namespace DiscordTunnel
 
                     _diagnostics.RecordStep(region.Code, strategy.Label, engineEnabled, engineAlive, proxyAlive, stepWatch.ElapsedMilliseconds, result.Success, result.Detail, engineState);
                     _diagnostics.SetDnsProbe(_lastSystemDnsSummary, _dnsService.LastDohSummary);
-                    _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
+                    _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount, _socksRelay.FailedConnections);
 
                     if (result.Success)
                     {
@@ -1200,6 +1215,7 @@ namespace DiscordTunnel
                     else
                     {
                         failure = result.Detail;
+                        _routeMemory.RecordFailure(_currentNetworkKey, region.Code, strategy.Label);
                         await Task.Run(() =>
                         {
                             StopProcessesAndDriverSync();
@@ -1221,8 +1237,12 @@ namespace DiscordTunnel
                         AttachTunnelDriverExitWatcher(_tunnelProcess!);
                     }
                     bool dnsGateStarted = _dnsGate.Start(_coreDir, connectedBackendPort);
+                    if (dnsGateStarted)
+                    {
+                        _ = Task.Run(SystemUtilities.FlushDnsCache);
+                    }
                     _diagnostics.SetDnsGate(dnsGateStarted || _dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
-                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, dtlsOnly: engineAliveNow);
+                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, dtlsOnly: engineAliveNow, regionCode: _activeRegionCode);
                     _diagnostics.SetUdpDesync(
                         udpDesyncStarted || _udpDesync.IsActive,
                         _udpDesync.DesyncedPackets,
@@ -1232,9 +1252,12 @@ namespace DiscordTunnel
                         _udpDesync.DtlsPackets,
                         _udpDesync.Ipv6Packets,
                         _udpDesync.DtlsOnlyMode);
+                    _routeMemory.RecordSuccess(_currentNetworkKey, _activeRegionCode, _activeStrategyLabel);
+                    _diagnostics.SetRouteMemoryStatus($"{_activeRegionCode}/{_activeStrategyLabel}");
                     _ = _dnsService.PrewarmAsync(connectedBackendPort, CancellationToken.None);
-                    SystemUtilities.DeployDiscordBridge(_coreDir);
+                    _diagnostics.SetBridgeStatus(SystemUtilities.DeployDiscordBridge(_coreDir));
                     SystemUtilities.EnableBrowserProxy();
+                    _telegramProxy.StartBackgroundProbe(1080);
                     SetUiState(true, latency, _activeProfileName);
                     if (connectedEngineEnabled && !IsEngineAlive(_tunnelProcess))
                     {
@@ -1332,6 +1355,20 @@ namespace DiscordTunnel
                 foreach (var strategy in RegionCatalog.GetOrderedStrategies(region, preferCellular))
                 {
                     queue.Add((region, strategy));
+                }
+            }
+
+            var remembered = _routeMemory.GetRemembered(_currentNetworkKey);
+            if (remembered is { } hit)
+            {
+                int idx = queue.FindIndex(item =>
+                    string.Equals(item.Region.Code, hit.RegionCode, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(item.Strategy.Label, hit.StrategyLabel, StringComparison.Ordinal));
+                if (idx > 0)
+                {
+                    var promoted = queue[idx];
+                    queue.RemoveAt(idx);
+                    queue.Insert(0, promoted);
                 }
             }
 
@@ -1462,6 +1499,7 @@ namespace DiscordTunnel
 
             Task.Run(async () =>
             {
+                int consecutiveFailures = 0;
                 try
                 {
                     while (!token.IsCancellationRequested)
@@ -1469,10 +1507,10 @@ namespace DiscordTunnel
                         await Task.Delay(15000, token).ConfigureAwait(false);
                         if (!_isConnected) continue;
 
-                        SystemUtilities.DeployDiscordBridge(_coreDir);
+                        _diagnostics.SetBridgeStatus(SystemUtilities.DeployDiscordBridge(_coreDir));
                         long latency = await _verifier.PingAsync(token).ConfigureAwait(false);
                         _diagnostics.SetDnsGate(_dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
-                        _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
+                        _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount, _socksRelay.FailedConnections);
                         _diagnostics.SetUdpDesync(
                             _udpDesync.IsActive,
                             _udpDesync.DesyncedPackets,
@@ -1482,8 +1520,38 @@ namespace DiscordTunnel
                             _udpDesync.DtlsPackets,
                             _udpDesync.Ipv6Packets,
                             _udpDesync.DtlsOnlyMode);
-                        if (latency <= 0) continue;
 
+                        if (latency <= 0)
+                        {
+                            consecutiveFailures++;
+                            if (consecutiveFailures >= 2
+                                && _activeRegionCode != "CUSTOM"
+                                && (DateTime.UtcNow - _lastAutoRecoverUtc).TotalSeconds >= 60)
+                            {
+                                consecutiveFailures = 0;
+                                _lastAutoRecoverUtc = DateTime.UtcNow;
+                                _routeMemory.RecordFailure(_currentNetworkKey, _activeRegionCode, _activeStrategyLabel);
+                                DiagnosticTracker.RecordEvent("RECOVER", $"stall detected on {_activeRegionCode}/{_activeStrategyLabel}");
+                                _dnsService.ClearCache();
+                                SystemUtilities.FlushDnsCache();
+                                _ = Dispatcher.BeginInvoke(async () =>
+                                {
+                                    if (!_isConnected || Interlocked.Exchange(ref _isProcessing, 1) == 1) return;
+                                    try
+                                    {
+                                        await StartTunnelAsync();
+                                    }
+                                    finally
+                                    {
+                                        Interlocked.Exchange(ref _isProcessing, 0);
+                                    }
+                                });
+                                break;
+                            }
+                            continue;
+                        }
+
+                        consecutiveFailures = 0;
                         _ = Dispatcher.BeginInvoke(() =>
                         {
                             if (!_isConnected) return;
@@ -1527,6 +1595,7 @@ namespace DiscordTunnel
 
         private void StopAllEnginesSync()
         {
+            _telegramProxy.Stop();
             _socksRelay.Stop();
             StopProcessesAndDriverSync();
             SystemUtilities.CleanupDiscordBridge();

@@ -32,7 +32,8 @@ class SocksRelayServer(
     stunDecoy: ByteArray,
     dtlsDecoy: ByteArray,
     private val socketProtector: ((Socket) -> Unit)? = null,
-    private val datagramProtector: ((DatagramSocket) -> Unit)? = null
+    private val datagramProtector: ((DatagramSocket) -> Unit)? = null,
+    private val telegramRelay: TelegramMtProxyRelay? = null
 ) {
     enum class UpstreamMode {
         BYEDPI,
@@ -331,6 +332,17 @@ class SocksRelayServer(
                 return
             }
             writeSocksReply(clientOut, 0x05)
+            return
+        }
+
+        if (cfg.mode == UpstreamMode.BYEDPI &&
+            telegramRelay != null &&
+            telegramRelay.shouldProxyDirect() &&
+            TelegramMtProxyRelay.isTelegramPort(port) &&
+            TelegramMtProxyRelay.dcForAddress(ip) != 0
+        ) {
+            writeSocksReply(clientOut, 0x00)
+            telegramRelay.handleClientSocket(client, clientIn, clientOut, ip, port)
             return
         }
 

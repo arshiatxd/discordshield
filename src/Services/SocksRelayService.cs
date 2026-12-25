@@ -20,6 +20,7 @@ public sealed class SocksRelayService : IDisposable
 
     private readonly object _syncRoot = new();
     private readonly CleanDnsService _dnsService;
+    private readonly TelegramMtProxyService? _telegramProxy;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private UpstreamMode _upstreamMode = UpstreamMode.LocalByeDpi;
@@ -34,9 +35,10 @@ public sealed class SocksRelayService : IDisposable
     private const int BackendAttemptTimeoutMs = 4500;
     private const int MaxCandidateAttempts = 3;
 
-    public SocksRelayService(CleanDnsService dnsService, int listenPort = 1080)
+    public SocksRelayService(CleanDnsService dnsService, int listenPort = 1080, TelegramMtProxyService? telegramProxy = null)
     {
         _dnsService = dnsService ?? throw new ArgumentNullException(nameof(dnsService));
+        _telegramProxy = telegramProxy;
         if (listenPort is < 1 or > 65535)
         {
             throw new ArgumentOutOfRangeException(nameof(listenPort), "Listen port must be between 1 and 65535.");
@@ -451,6 +453,16 @@ public sealed class SocksRelayService : IDisposable
                 return null;
             }
 
+            ushort rawPort = (ushort)((portHi << 8) | portLo);
+            if (cmd == 0x01 && upCfg.Mode == UpstreamMode.LocalByeDpi && _telegramProxy is { ShouldProxyDirect: true } && TelegramMtProxyService.IsTelegramTarget(rawIpv4, rawPort))
+            {
+                byte[] okReply = new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
+                await clientStream.WriteAsync(okReply, token).ConfigureAwait(false);
+                await clientStream.FlushAsync(token).ConfigureAwait(false);
+                await _telegramProxy.HandleClientStreamAsync(clientStream, rawIpv4, rawPort, token).ConfigureAwait(false);
+                return null;
+            }
+
             forwardedRequest = new byte[4 + 6];
             forwardedRequest[0] = 0x05;
             forwardedRequest[1] = cmd;
@@ -464,6 +476,16 @@ public sealed class SocksRelayService : IDisposable
             if (cmd == 0x01 && CleanDnsService.IsKnownIspBlockIp(rawIpv6))
             {
                 await WriteSocks5ErrorAsync(clientStream, 0x04, token).ConfigureAwait(false);
+                return null;
+            }
+
+            ushort rawPort = (ushort)((portHi << 8) | portLo);
+            if (cmd == 0x01 && upCfg.Mode == UpstreamMode.LocalByeDpi && _telegramProxy is { ShouldProxyDirect: true } && TelegramMtProxyService.IsTelegramTarget(rawIpv6, rawPort))
+            {
+                byte[] okReply = new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
+                await clientStream.WriteAsync(okReply, token).ConfigureAwait(false);
+                await clientStream.FlushAsync(token).ConfigureAwait(false);
+                await _telegramProxy.HandleClientStreamAsync(clientStream, rawIpv6, rawPort, token).ConfigureAwait(false);
                 return null;
             }
 
@@ -602,6 +624,14 @@ public sealed class SocksRelayService : IDisposable
             }
             else
             {
+                if (isConnect && IPAddress.TryParse(host, out var literalTarget) && _telegramProxy is { ShouldProxyDirect: true } && TelegramMtProxyService.IsTelegramTarget(literalTarget, port))
+                {
+                    byte[] establishedTg = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                    await clientStream.WriteAsync(establishedTg, token).ConfigureAwait(false);
+                    await clientStream.FlushAsync(token).ConfigureAwait(false);
+                    await _telegramProxy.HandleClientStreamAsync(clientStream, literalTarget, port, token).ConfigureAwait(false);
+                    return null;
+                }
                 (upstream, _) = await ConnectBackendWithFailoverAsync(host, port, 0x01, 0x00, backendPort, token).ConfigureAwait(false);
             }
             if (upstream is null)

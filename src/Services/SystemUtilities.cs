@@ -54,54 +54,119 @@ namespace DiscordTunnel.Services
 
         public static void FlushDnsCache() => RunSystemTool("ipconfig.exe", "/flushdns", 800);
 
-        public static void DeployDiscordBridge(string coreDir)
+        public static string DeployDiscordBridge(string coreDir)
         {
+            int deployed = 0;
+            int locked = 0;
+            int foundDirs = 0;
+            bool running = false;
+
             try
             {
+                foreach (string flavor in DiscordFlavors)
+                {
+                    try
+                    {
+                        var procs = Process.GetProcessesByName(flavor);
+                        if (procs.Length > 0) running = true;
+                        foreach (var p in procs) p.Dispose();
+                    }
+                    catch { }
+                }
+
                 string versionDllSource = Path.Combine(coreDir, "version.dll");
                 string droverIniSource = Path.Combine(coreDir, "drover.ini");
                 string droverPacketSource = Path.Combine(coreDir, "drover-packet.bin");
-                if (!File.Exists(versionDllSource) || !File.Exists(droverIniSource)) return;
+                if (!File.Exists(versionDllSource) || !File.Exists(droverIniSource)) return "missing_core";
 
                 long sourceDllLength = new FileInfo(versionDllSource).Length;
                 byte[] sourceIniBytes = File.ReadAllBytes(droverIniSource);
                 bool hasPacket = File.Exists(droverPacketSource);
                 long sourcePacketLength = hasPacket ? new FileInfo(droverPacketSource).Length : 0;
-                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
+                var localRoots = new System.Collections.Generic.List<string>();
+                string primaryLocal = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrWhiteSpace(primaryLocal)) localRoots.Add(primaryLocal);
+
+                bool anyFoundPrimary = false;
                 foreach (string flavor in DiscordFlavors)
                 {
-                    string basePath = Path.Combine(localAppData, flavor);
-                    if (!Directory.Exists(basePath)) continue;
-
-                    foreach (string appDir in EnumerateDiscordClientDirectories(basePath))
+                    string basePath = Path.Combine(primaryLocal, flavor);
+                    if (Directory.Exists(basePath))
                     {
-                        try
+                        anyFoundPrimary = true;
+                        break;
+                    }
+                }
+
+                if (!anyFoundPrimary)
+                {
+                    try
+                    {
+                        string usersDir = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\", "Users");
+                        if (Directory.Exists(usersDir))
                         {
-                            string targetDll = Path.Combine(appDir, "version.dll");
-                            string targetIni = Path.Combine(appDir, "drover.ini");
-                            string targetPacket = Path.Combine(appDir, "drover-packet.bin");
-
-                            if (!File.Exists(targetDll) || new FileInfo(targetDll).Length != sourceDllLength)
+                            foreach (string userDir in Directory.GetDirectories(usersDir))
                             {
-                                File.Copy(versionDllSource, targetDll, true);
-                            }
-
-                            if (!File.Exists(targetIni) || !File.ReadAllBytes(targetIni).AsSpan().SequenceEqual(sourceIniBytes))
-                            {
-                                File.WriteAllBytes(targetIni, sourceIniBytes);
-                            }
-
-                            if (hasPacket && (!File.Exists(targetPacket) || new FileInfo(targetPacket).Length != sourcePacketLength))
-                            {
-                                File.Copy(droverPacketSource, targetPacket, true);
+                                string candidate = Path.Combine(userDir, "AppData", "Local");
+                                if (Directory.Exists(candidate) && !string.Equals(candidate, primaryLocal, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    localRoots.Add(candidate);
+                                }
                             }
                         }
-                        catch { }
+                    }
+                    catch { }
+                }
+
+                foreach (string localAppData in localRoots)
+                {
+                    foreach (string flavor in DiscordFlavors)
+                    {
+                        string basePath = Path.Combine(localAppData, flavor);
+                        if (!Directory.Exists(basePath)) continue;
+
+                        foreach (string appDir in EnumerateDiscordClientDirectories(basePath))
+                        {
+                            foundDirs++;
+                            try
+                            {
+                                string targetDll = Path.Combine(appDir, "version.dll");
+                                string targetIni = Path.Combine(appDir, "drover.ini");
+                                string targetPacket = Path.Combine(appDir, "drover-packet.bin");
+                                bool touched = false;
+
+                                if (!File.Exists(targetDll) || new FileInfo(targetDll).Length != sourceDllLength)
+                                {
+                                    File.Copy(versionDllSource, targetDll, true);
+                                    touched = true;
+                                }
+
+                                if (!File.Exists(targetIni) || !File.ReadAllBytes(targetIni).AsSpan().SequenceEqual(sourceIniBytes))
+                                {
+                                    File.WriteAllBytes(targetIni, sourceIniBytes);
+                                    touched = true;
+                                }
+
+                                if (hasPacket && (!File.Exists(targetPacket) || new FileInfo(targetPacket).Length != sourcePacketLength))
+                                {
+                                    File.Copy(droverPacketSource, targetPacket, true);
+                                    touched = true;
+                                }
+
+                                if (touched || File.Exists(targetDll)) deployed++;
+                            }
+                            catch (IOException) { locked++; }
+                            catch (UnauthorizedAccessException) { locked++; }
+                            catch { }
+                        }
                     }
                 }
             }
-            catch { }
+            catch { return "error"; }
+
+            if (foundDirs == 0) return running ? "not_found, running=true" : "not_found";
+            return $"deployed={deployed}, locked={locked}, running={(running ? "true" : "false")}";
         }
 
         public static void CleanupDiscordBridge()
@@ -243,13 +308,20 @@ namespace DiscordTunnel.Services
             "    \"discordpartygames.com\", \"discordsays.com\", \"discordsez.com\",\n" +
             "    \"discord.tools\", \"discordvibeapps.com\",\n" +
             "    \"dis.gd\", \"inv.wtf\", \"cloudflare-ech.com\", \"sentry.io\", \"sentry-cdn.com\",\n" +
-            "    \"discord-attachments-uploads-prd.storage.googleapis.com\"\n" +
+            "    \"discord-attachments-uploads-prd.storage.googleapis.com\",\n" +
+            "    \"telegram.org\", \"t.me\", \"telegram.me\", \"telegra.ph\", \"telesco.pe\",\n" +
+            "    \"tdesktop.com\", \"cdn-telegram.org\", \"tx.me\", \"tg.dev\"\n" +
             "  ];\n" +
             "  for (var i = 0; i < domains.length; i++) {\n" +
             "    var d = domains[i];\n" +
             "    if (h === d || dnsDomainIs(h, \".\" + d)) {\n" +
             "      return \"PROXY 127.0.0.1:1080; SOCKS5 127.0.0.1:1080; DIRECT\";\n" +
             "    }\n" +
+            "  }\n" +
+            "  if (/^149\\.154\\.(16[0-9]|17[0-5])\\./.test(h) ||\n" +
+            "      /^91\\.108\\.([4-9]|1[0-9]|2[0-3]|5[6-9])\\./.test(h) ||\n" +
+            "      /^95\\.161\\.(6[4-9]|7[0-9])\\./.test(h)) {\n" +
+            "    return \"PROXY 127.0.0.1:1080; SOCKS5 127.0.0.1:1080; DIRECT\";\n" +
             "  }\n" +
             "  return \"DIRECT\";\n" +
             "}\n";

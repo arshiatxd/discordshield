@@ -28,7 +28,7 @@
     <Resource Include="app.ico" />
     <Resource Include="flag_ir.png" />
     <None Update="Core\**\*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
   </ItemGroup>
 

@@ -3,9 +3,10 @@ setlocal
 cd /d "%~dp0"
 
 set /p APP_VERSION=<VERSION
-if not defined APP_VERSION set "APP_VERSION=2.0.2"
+if not defined APP_VERSION set "APP_VERSION=2.0.3"
 
 echo [1/5] Publishing Discord Shield v%APP_VERSION% x64 binaries...
+if exist "publish\Core" rmdir /s /q "publish\Core"
 dotnet publish "src\DiscordTunnel.csproj" -c Release -r win-x64 --self-contained false -o "publish"
 if errorlevel 1 (
     echo Publish failed.

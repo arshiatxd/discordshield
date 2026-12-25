@@ -29,9 +29,13 @@ class RegionCatalogTest {
             assertTrue(region.strategies.isNotEmpty())
             assertTrue("Missing cellular strategy for ${region.code}", region.strategies.any { it.cellularFriendly })
 
-            val ordered = RegionCatalog.orderedStrategies(region, preferCellular = true)
-            assertTrue(ordered.first().cellularFriendly)
-            assertEquals(region.strategies.size, ordered.size)
+            val orderedCell = RegionCatalog.orderedStrategies(region, preferCellular = true)
+            assertTrue(orderedCell.first().cellularFriendly)
+            assertEquals(region.strategies.size, orderedCell.size)
+
+            val orderedBroadband = RegionCatalog.orderedStrategies(region, preferCellular = false)
+            assertFalse("Broadband must try non-cellular strategy first for ${region.code}", orderedBroadband.first().cellularFriendly)
+            assertEquals(region.strategies.size, orderedBroadband.size)
 
             for (strategy in region.strategies) {
                 val joined = strategy.proxyArgs.joinToString(" ")

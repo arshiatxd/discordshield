@@ -66,12 +66,21 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
+                    label = "Domestic SNI (Digikala / Divar)",
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
+                        "-r", "1+s", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.digikala.com", "-s", "1+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "divar.ir", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
+                BypassStrategy(
                     label = "Domestic SNI (Low TTL)",
                     cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-f", "-1+s", "-t", "2", "-Q", "rand", "-n", "www.snapp.ir", "-s", "1+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d"
+                        "-r", "1+s", "-f", "-1+s", "-t", "2", "-Q", "rand", "-n", "www.digikala.com", "-s", "1+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "torob.com", "-M", "h,d"
                     )
                 ),
                 BypassStrategy(
@@ -98,6 +107,15 @@ object RegionCatalog {
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
+                BypassStrategy(
+                    label = "TT / BTK (Low-TTL Fake + Split)",
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.google.com", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-d", "3+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
                 ),
                 BypassStrategy(
@@ -333,9 +351,13 @@ object RegionCatalog {
     )
 
     fun orderedStrategies(region: RegionOption, preferCellular: Boolean): List<BypassStrategy> {
-        if (!preferCellular) return region.strategies
-        return region.strategies.filter { it.cellularFriendly } +
-            region.strategies.filter { !it.cellularFriendly }
+        return if (preferCellular) {
+            region.strategies.filter { it.cellularFriendly } +
+                region.strategies.filter { !it.cellularFriendly }
+        } else {
+            region.strategies.filter { !it.cellularFriendly } +
+                region.strategies.filter { it.cellularFriendly }
+        }
     }
 
     fun find(code: String): RegionOption =
@@ -384,7 +406,7 @@ object RegionCatalog {
                 val conn = URL("https://1.1.1.1/cdn-cgi/trace").openConnection() as HttpURLConnection
                 conn.connectTimeout = 900
                 conn.readTimeout = 900
-                conn.setRequestProperty("User-Agent", "DiscordShield/2.0.2")
+                conn.setRequestProperty("User-Agent", "DiscordShield/2.0.3")
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
                 val locLine = body.lineSequence().firstOrNull { it.startsWith("loc=", ignoreCase = true) }
