@@ -17,9 +17,23 @@ class PreferencesStore(context: Context) {
             prefs.edit().putBoolean(KEY_SPLIT_TUNNEL, value).apply()
         }
 
+    var customProxyEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CUSTOM_PROXY_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_CUSTOM_PROXY_ENABLED, value).apply()
+        }
+
+    var customProxyUri: String
+        get() = prefs.getString(KEY_CUSTOM_PROXY_URI, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_CUSTOM_PROXY_URI, value).apply()
+        }
+
     companion object {
         private const val PREFS_NAME = "discord_shield_prefs"
         private const val KEY_REGION = "region_code"
         private const val KEY_SPLIT_TUNNEL = "split_tunnel_enabled"
+        private const val KEY_CUSTOM_PROXY_ENABLED = "custom_proxy_enabled"
+        private const val KEY_CUSTOM_PROXY_URI = "custom_proxy_uri"
     }
 }

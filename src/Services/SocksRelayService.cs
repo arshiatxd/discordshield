@@ -11,11 +11,22 @@ using System.Threading.Tasks;
 
 public sealed class SocksRelayService : IDisposable
 {
+    public enum UpstreamMode
+    {
+        LocalByeDpi,
+        CustomSocks5,
+        CustomHttp
+    }
+
     private readonly object _syncRoot = new();
     private readonly CleanDnsService _dnsService;
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
+    private UpstreamMode _upstreamMode = UpstreamMode.LocalByeDpi;
+    private string _upstreamHost = "127.0.0.1";
     private int _backendPort;
+    private string? _upstreamUsername;
+    private string? _upstreamPassword;
     private long _totalConnections;
     private bool _isListening;
     private bool _disposed;
@@ -38,7 +49,37 @@ public sealed class SocksRelayService : IDisposable
     public int BackendPort
     {
         get => Volatile.Read(ref _backendPort);
-        set => Volatile.Write(ref _backendPort, value);
+        set
+        {
+            lock (_syncRoot)
+            {
+                _upstreamMode = UpstreamMode.LocalByeDpi;
+                _upstreamHost = "127.0.0.1";
+                _upstreamUsername = null;
+                _upstreamPassword = null;
+                Volatile.Write(ref _backendPort, value);
+            }
+        }
+    }
+
+    public void ConfigureUpstream(UpstreamMode mode, string host, int port, string? username = null, string? password = null)
+    {
+        lock (_syncRoot)
+        {
+            _upstreamMode = mode;
+            _upstreamHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+            Volatile.Write(ref _backendPort, port);
+            _upstreamUsername = username;
+            _upstreamPassword = password;
+        }
+    }
+
+    private (UpstreamMode Mode, string Host, int Port, string? User, string? Pass) GetUpstreamSnapshot()
+    {
+        lock (_syncRoot)
+        {
+            return (_upstreamMode, _upstreamHost, Volatile.Read(ref _backendPort), _upstreamUsername, _upstreamPassword);
+        }
     }
 
     public long TotalConnections => Interlocked.Read(ref _totalConnections);
@@ -314,7 +355,8 @@ public sealed class SocksRelayService : IDisposable
             return null;
         }
 
-        int backendPort = Volatile.Read(ref _backendPort);
+        var upCfg = GetUpstreamSnapshot();
+        int backendPort = upCfg.Port;
         if (backendPort <= 0)
         {
             byte[] failReply = new byte[] { 0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
@@ -324,6 +366,39 @@ public sealed class SocksRelayService : IDisposable
         }
 
         Interlocked.Increment(ref _totalConnections);
+
+        if (upCfg.Mode != UpstreamMode.LocalByeDpi && cmd == 0x01)
+        {
+            string targetHost = atyp == 0x03 && domain is not null
+                ? domain
+                : atyp == 0x01
+                    ? new IPAddress(addrAndPort.AsSpan(0, 4)).ToString()
+                    : new IPAddress(addrAndPort.AsSpan(0, 16)).ToString();
+            ushort targetPort = (ushort)((portHi << 8) | portLo);
+
+            try
+            {
+                TcpClient? customUp = upCfg.Mode == UpstreamMode.CustomSocks5
+                    ? await ConnectToCustomSocks5Async(upCfg.Host, upCfg.Port, upCfg.User, upCfg.Pass, BuildCustomTargetRequest(atyp, domain, addrAndPort, portHi, portLo), token).ConfigureAwait(false)
+                    : await ConnectToCustomHttpAsync(upCfg.Host, upCfg.Port, upCfg.User, upCfg.Pass, targetHost, targetPort, token).ConfigureAwait(false);
+
+                if (customUp is not null)
+                {
+                    byte[] okReply = new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
+                    await clientStream.WriteAsync(okReply, token).ConfigureAwait(false);
+                    await clientStream.FlushAsync(token).ConfigureAwait(false);
+                    return customUp;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch { }
+
+            await WriteSocks5ErrorAsync(clientStream, 0x05, token).ConfigureAwait(false);
+            return null;
+        }
 
         if (cmd == 0x01 && atyp == 0x03 && domain is not null)
         {
@@ -500,7 +575,8 @@ public sealed class SocksRelayService : IDisposable
             return null;
         }
 
-        int backendPort = Volatile.Read(ref _backendPort);
+        var upCfg = GetUpstreamSnapshot();
+        int backendPort = upCfg.Port;
         if (backendPort <= 0)
         {
             await WriteHttpErrorAsync(clientStream, "502 Bad Gateway", token).ConfigureAwait(false);
@@ -512,7 +588,19 @@ public sealed class SocksRelayService : IDisposable
         TcpClient? upstream = null;
         try
         {
-            (upstream, _) = await ConnectBackendWithFailoverAsync(host, port, 0x01, 0x00, backendPort, token).ConfigureAwait(false);
+            if (upCfg.Mode == UpstreamMode.CustomSocks5)
+            {
+                byte[] domReq = BuildSocks5DomainRequest(0x01, 0x00, host, (byte)(port >> 8), (byte)(port & 0xFF));
+                upstream = await ConnectToCustomSocks5Async(upCfg.Host, upCfg.Port, upCfg.User, upCfg.Pass, domReq, token).ConfigureAwait(false);
+            }
+            else if (upCfg.Mode == UpstreamMode.CustomHttp)
+            {
+                upstream = await ConnectToCustomHttpAsync(upCfg.Host, upCfg.Port, upCfg.User, upCfg.Pass, host, port, token).ConfigureAwait(false);
+            }
+            else
+            {
+                (upstream, _) = await ConnectBackendWithFailoverAsync(host, port, 0x01, 0x00, backendPort, token).ConfigureAwait(false);
+            }
             if (upstream is null)
             {
                 await WriteHttpErrorAsync(clientStream, "502 Bad Gateway", token).ConfigureAwait(false);
@@ -761,6 +849,183 @@ public sealed class SocksRelayService : IDisposable
         request[5 + hostLen] = portHi;
         request[6 + hostLen] = portLo;
         return request;
+    }
+
+    private static byte[] BuildCustomTargetRequest(byte atyp, string? domain, byte[] addrAndPort, byte portHi, byte portLo)
+    {
+        if (atyp == 0x03 && domain is not null)
+        {
+            return BuildSocks5DomainRequest(0x01, 0x00, domain, portHi, portLo);
+        }
+        byte[] req = new byte[4 + addrAndPort.Length];
+        req[0] = 0x05;
+        req[1] = 0x01;
+        req[2] = 0x00;
+        req[3] = atyp;
+        Buffer.BlockCopy(addrAndPort, 0, req, 4, addrAndPort.Length);
+        return req;
+    }
+
+    private static async Task<TcpClient?> ConnectToCustomSocks5Async(
+        string proxyHost,
+        int proxyPort,
+        string? username,
+        string? password,
+        byte[] targetRequest,
+        CancellationToken token)
+    {
+        var upstream = new TcpClient { NoDelay = true };
+        try
+        {
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            attemptCts.CancelAfter(BackendAttemptTimeoutMs);
+            var ct = attemptCts.Token;
+
+            await upstream.ConnectAsync(proxyHost, proxyPort, ct).ConfigureAwait(false);
+            var stream = upstream.GetStream();
+
+            bool hasCreds = !string.IsNullOrEmpty(username);
+            byte[] greeting = hasCreds ? new byte[] { 0x05, 0x02, 0x00, 0x02 } : new byte[] { 0x05, 0x01, 0x00 };
+            await stream.WriteAsync(greeting, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+
+            byte[] choice = new byte[2];
+            await stream.ReadExactlyAsync(choice, ct).ConfigureAwait(false);
+            if (choice[0] != 0x05)
+            {
+                upstream.Dispose();
+                return null;
+            }
+
+            if (choice[1] == 0x02 && hasCreds)
+            {
+                byte[] uBytes = Encoding.UTF8.GetBytes(username!);
+                byte[] pBytes = Encoding.UTF8.GetBytes(password ?? string.Empty);
+                if (uBytes.Length > 255 || pBytes.Length > 255)
+                {
+                    upstream.Dispose();
+                    return null;
+                }
+                byte[] auth = new byte[3 + uBytes.Length + pBytes.Length];
+                auth[0] = 0x01;
+                auth[1] = (byte)uBytes.Length;
+                Buffer.BlockCopy(uBytes, 0, auth, 2, uBytes.Length);
+                auth[2 + uBytes.Length] = (byte)pBytes.Length;
+                Buffer.BlockCopy(pBytes, 0, auth, 3 + uBytes.Length, pBytes.Length);
+                await stream.WriteAsync(auth, ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+
+                byte[] authResp = new byte[2];
+                await stream.ReadExactlyAsync(authResp, ct).ConfigureAwait(false);
+                if (authResp[0] != 0x01 || authResp[1] != 0x00)
+                {
+                    upstream.Dispose();
+                    return null;
+                }
+            }
+            else if (choice[1] != 0x00)
+            {
+                upstream.Dispose();
+                return null;
+            }
+
+            await stream.WriteAsync(targetRequest, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+
+            byte[]? reply = await ReadSocks5ConnectReplyBytesAsync(stream, ct).ConfigureAwait(false);
+            if (reply is { Length: >= 4 } && reply[0] == 0x05 && reply[1] == 0x00)
+            {
+                return upstream;
+            }
+
+            upstream.Dispose();
+            return null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            upstream.Dispose();
+            throw;
+        }
+        catch
+        {
+            upstream.Dispose();
+            return null;
+        }
+    }
+
+    private static async Task<TcpClient?> ConnectToCustomHttpAsync(
+        string proxyHost,
+        int proxyPort,
+        string? username,
+        string? password,
+        string targetHost,
+        ushort targetPort,
+        CancellationToken token)
+    {
+        var upstream = new TcpClient { NoDelay = true };
+        try
+        {
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            attemptCts.CancelAfter(BackendAttemptTimeoutMs);
+            var ct = attemptCts.Token;
+
+            await upstream.ConnectAsync(proxyHost, proxyPort, ct).ConfigureAwait(false);
+            var stream = upstream.GetStream();
+
+            string authority = targetHost.Contains(':') && !targetHost.StartsWith('[')
+                ? $"[{targetHost}]:{targetPort}"
+                : $"{targetHost}:{targetPort}";
+            var sb = new StringBuilder();
+            sb.Append($"CONNECT {authority} HTTP/1.1\r\n");
+            sb.Append($"Host: {authority}\r\n");
+            if (!string.IsNullOrEmpty(username))
+            {
+                string raw = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{username}:{password ?? string.Empty}"));
+                sb.Append($"Proxy-Authorization: Basic {raw}\r\n");
+            }
+            sb.Append("\r\n");
+
+            byte[] reqBytes = Encoding.ASCII.GetBytes(sb.ToString());
+            await stream.WriteAsync(reqBytes, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+
+            byte[] buf = new byte[4096];
+            int total = 0;
+            while (total < buf.Length)
+            {
+                int n = await stream.ReadAsync(buf.AsMemory(total, 1), ct).ConfigureAwait(false);
+                if (n == 0)
+                {
+                    upstream.Dispose();
+                    return null;
+                }
+                total++;
+                if (total >= 4 && buf[total - 4] == '\r' && buf[total - 3] == '\n' && buf[total - 2] == '\r' && buf[total - 1] == '\n')
+                {
+                    break;
+                }
+            }
+
+            string statusLine = Encoding.ASCII.GetString(buf, 0, total).Split("\r\n", 2)[0];
+            string[] parts = statusLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && int.TryParse(parts[1], out int code) && code is >= 200 and <= 299)
+            {
+                return upstream;
+            }
+
+            upstream.Dispose();
+            return null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            upstream.Dispose();
+            throw;
+        }
+        catch
+        {
+            upstream.Dispose();
+            return null;
+        }
     }
 
     private static async Task<TcpClient> ConnectToBackendSocksAsync(int backendPort, byte[] forwardedRequest, CancellationToken token)

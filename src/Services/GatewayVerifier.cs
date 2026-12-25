@@ -30,10 +30,10 @@ namespace DiscordTunnel.Services
             {
                 Proxy = new WebProxy("socks5://127.0.0.1:1080"),
                 UseProxy = true,
-                ConnectTimeout = TimeSpan.FromSeconds(3.2)
+                ConnectTimeout = TimeSpan.FromSeconds(4.0)
             })
             {
-                Timeout = TimeSpan.FromSeconds(4.2)
+                Timeout = TimeSpan.FromSeconds(5.5)
             };
         }
 

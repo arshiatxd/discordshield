@@ -24,8 +24,28 @@ object RegionCatalog {
             code = "IR",
             name = "Iran",
             shortName = "Iran",
-            description = "Mobile DPI Split + DoH + Voice Shield",
+            description = "Home & Cellular DPI Split + DoH + Voice",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + OOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
+                BypassStrategy(
+                    label = "MCI / Irancell / Rightel (Disorder)",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-d", "1+s", "-s", "2+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:2:8+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Multi-ISP (Split + Disorder)",
                     proxyArgs = listOf(
@@ -34,15 +54,6 @@ object RegionCatalog {
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
-                    )
-                ),
-                BypassStrategy(
-                    label = "MCI / Irancell / Rightel",
-                    proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
-                        "-r", "1+s", "-s", "1:6:4+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-r", "1+s", "-f", "-1+s", "-t", "4", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-r", "1+s", "-d", "1+s", "-s", "3+s", "-o", "1", "-M", "h,d"
                     )
                 ),
                 BypassStrategy(
@@ -55,11 +66,12 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "Domestic SNI",
+                    label = "Domestic SNI (Low TTL)",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
-                        "-r", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "www.snapp.ir", "-s", "1+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "8", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d"
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-f", "-1+s", "-t", "2", "-Q", "rand", "-n", "www.snapp.ir", "-s", "1+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d"
                     )
                 ),
                 BypassStrategy(
@@ -76,8 +88,18 @@ object RegionCatalog {
             code = "TR",
             name = "Turkey",
             shortName = "Turkey",
-            description = "BTK SNI Split + Encrypted DoH",
+            description = "BTK Home & Cellular SNI Split + DoH",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + DisOOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
@@ -88,11 +110,12 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "Adaptive OOB",
+                    label = "Adaptive Low-TTL + OOB",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-r", "1+s", "-d", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.google.com", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
@@ -101,8 +124,18 @@ object RegionCatalog {
             code = "RU",
             name = "Russia",
             shortName = "Russia",
-            description = "TSPU Multi-Disorder & Voice Shield",
+            description = "TSPU Home & Cellular Multi-Disorder",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular DisOOB + Micro-Split",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.google.com", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "TSPU Fake + Disorder",
                     proxyArgs = listOf(
@@ -112,11 +145,12 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "TSPU Multi-Split",
+                    label = "TSPU Multi-Split + OOB",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
@@ -125,8 +159,18 @@ object RegionCatalog {
             code = "AE",
             name = "UAE / Middle East",
             shortName = "UAE / Middle East",
-            description = "VoIP & WebRTC Desync Shield",
+            description = "Home & Cellular VoIP Desync Shield",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + OOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Primary (Voice + Media)",
                     proxyArgs = listOf(
@@ -136,11 +180,12 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "Adaptive Fake SNI",
+                    label = "Adaptive Fake SNI (Low TTL)",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "www.cloudflare.com", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.cloudflare.com", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
@@ -149,8 +194,18 @@ object RegionCatalog {
             code = "EG",
             name = "Egypt",
             shortName = "Egypt",
-            description = "Sandvine SNI Split & VoIP Shield",
+            description = "Sandvine Home & Cellular Split + VoIP",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + DisOOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
@@ -161,10 +216,11 @@ object RegionCatalog {
                 ),
                 BypassStrategy(
                     label = "Adaptive Multi-Split",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-r", "1+s", "-d", "1+s", "-s", "1:4:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
@@ -173,8 +229,18 @@ object RegionCatalog {
             code = "PK",
             name = "Pakistan",
             shortName = "Pakistan",
-            description = "WMS DPI Desync & DoH Gate",
+            description = "WMS Home & Cellular Desync + DoH",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + DisOOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Primary (Disorder + Fake)",
                     proxyArgs = listOf(
@@ -184,11 +250,12 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "Multi-Split",
+                    label = "Multi-Split (Low TTL)",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-s", "1:6:4+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-r", "1+s", "-s", "1:6:4+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
@@ -197,8 +264,18 @@ object RegionCatalog {
             code = "BY",
             name = "Belarus",
             shortName = "Belarus",
-            description = "OAC Gateway Desync & Voice Shield",
+            description = "OAC Home & Cellular Gateway Desync",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + DisOOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
@@ -208,11 +285,12 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "Multi-Split",
+                    label = "Multi-Split + OOB",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-r", "1+s", "-d", "1+s", "-s", "1:4:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
@@ -221,8 +299,18 @@ object RegionCatalog {
             code = "GL",
             name = "Global",
             shortName = "Global",
-            description = "Deep Packet Splitting Tunnel",
+            description = "Home & Cellular Packet Splitting",
             strategies = listOf(
+                BypassStrategy(
+                    label = "Cellular Micro-Split + DisOOB",
+                    cellularFriendly = true,
+                    proxyArgs = listOf(
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
+                    )
+                ),
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
@@ -232,16 +320,23 @@ object RegionCatalog {
                     )
                 ),
                 BypassStrategy(
-                    label = "Adaptive OOB",
+                    label = "Adaptive OOB (Low TTL)",
+                    cellularFriendly = true,
                     proxyArgs = listOf(
                         "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
-                        "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
-                        "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
+                        "-r", "1+s", "-d", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.cloudflare.com", "-M", "h,d",
+                        "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
                 )
             )
         )
     )
+
+    fun orderedStrategies(region: RegionOption, preferCellular: Boolean): List<BypassStrategy> {
+        if (!preferCellular) return region.strategies
+        return region.strategies.filter { it.cellularFriendly } +
+            region.strategies.filter { !it.cellularFriendly }
+    }
 
     fun find(code: String): RegionOption =
         all.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: all.first()

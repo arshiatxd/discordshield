@@ -42,8 +42,8 @@ class GatewayVerifier(private val socksPort: Int = 1080) {
             val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
             val start = System.currentTimeMillis()
             val conn = URL(GATEWAY_URL).openConnection(proxy) as HttpURLConnection
-            conn.connectTimeout = 3500
-            conn.readTimeout = 4000
+            conn.connectTimeout = 4500
+            conn.readTimeout = 5500
             conn.setRequestProperty("User-Agent", USER_AGENT)
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -63,8 +63,8 @@ class GatewayVerifier(private val socksPort: Int = 1080) {
         return try {
             val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort))
             val conn = URL(UPDATER_URL).openConnection(proxy) as HttpURLConnection
-            conn.connectTimeout = 3500
-            conn.readTimeout = 4000
+            conn.connectTimeout = 4500
+            conn.readTimeout = 5500
             conn.setRequestProperty("User-Agent", USER_AGENT)
             val code = conn.responseCode
             conn.disconnect()

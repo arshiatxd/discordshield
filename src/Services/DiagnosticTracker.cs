@@ -10,6 +10,8 @@ public sealed class DiagnosticTracker
     private readonly List<StepRecord> _steps = new();
     private string _appVersion = "unknown";
     private string _regionCode = "none";
+    private string _networkType = "Broadband/Wi-Fi";
+    private string _customProxyStatus = "off";
     private bool _isElevated;
     private DateTime _startedUtc = DateTime.UtcNow;
     private string _systemDnsStatus = "pending";
@@ -31,7 +33,7 @@ public sealed class DiagnosticTracker
     private long _udpIpv6Packets;
     private int _udpDesyncError;
 
-    public void BeginSession(string appVersion, string regionCode, bool isElevated)
+    public void BeginSession(string appVersion, string regionCode, bool isElevated, string networkType = "Broadband/Wi-Fi", string customProxy = "off")
     {
         lock (_syncRoot)
         {
@@ -43,6 +45,8 @@ public sealed class DiagnosticTracker
 
             _appVersion = cleanedVersion;
             _regionCode = string.IsNullOrWhiteSpace(regionCode) ? "none" : regionCode.Trim();
+            _networkType = string.IsNullOrWhiteSpace(networkType) ? "Broadband/Wi-Fi" : networkType.Trim();
+            _customProxyStatus = string.IsNullOrWhiteSpace(customProxy) ? "off" : customProxy.Trim();
             _isElevated = isElevated;
             _startedUtc = DateTime.UtcNow;
             _systemDnsStatus = "pending";
@@ -163,6 +167,8 @@ public sealed class DiagnosticTracker
             sb.AppendLine($"Version: v{_appVersion}");
             sb.AppendLine($"OS: {Environment.OSVersion.VersionString}");
             sb.AppendLine($"Elevated: {_isElevated}");
+            sb.AppendLine($"Network: {_networkType}");
+            sb.AppendLine($"Custom Proxy: {_customProxyStatus}");
             sb.AppendLine($"Region: {_regionCode}");
             sb.AppendLine($"Started: {_startedUtc:u}");
             sb.AppendLine($"System DNS: {_systemDnsStatus}");

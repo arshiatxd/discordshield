@@ -1,6 +1,7 @@
 package com.discordshield.app.engine
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,13 +24,20 @@ class RegionCatalogTest {
     }
 
     @Test
-    fun everyRegionStrategyUsesSafeAutoMode() {
+    fun everyRegionStrategyIsDualStackAndHasCellularOptions() {
         for (region in RegionCatalog.all.filter { it.code != RegionCatalog.AUTO_CODE }) {
             assertTrue(region.strategies.isNotEmpty())
+            assertTrue("Missing cellular strategy for ${region.code}", region.strategies.any { it.cellularFriendly })
+
+            val ordered = RegionCatalog.orderedStrategies(region, preferCellular = true)
+            assertTrue(ordered.first().cellularFriendly)
+            assertEquals(region.strategies.size, ordered.size)
+
             for (strategy in region.strategies) {
                 val joined = strategy.proxyArgs.joinToString(" ")
                 assertTrue(joined.contains("-L 1"))
-                assertTrue(!joined.contains("-Q orig"))
+                assertFalse(joined.contains("-Q orig"))
+                assertFalse(joined.contains("-I 0.0.0.0"))
             }
         }
     }

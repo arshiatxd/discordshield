@@ -29,6 +29,8 @@ namespace DiscordTunnel
         private const string AppVersion = "2.0.0";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
+        private const string RegistryCustomProxyEnabledValue = "CustomProxyEnabled";
+        private const string RegistryCustomProxyUriValue = "CustomProxyUri";
 
         private readonly IReadOnlyList<RegionOption> _regions = RegionCatalog.All;
         private readonly CleanDnsService _dnsService = new();
@@ -37,9 +39,14 @@ namespace DiscordTunnel
         private readonly GatewayVerifier _verifier = new();
         private readonly UdpDesyncService _udpDesync = new();
         private readonly DnsGateService _dnsGate;
+        private readonly CustomProxyService _customProxy = new();
 
         private bool _isConnected;
         private bool _shutdownComplete;
+        private bool _customProxyEnabled;
+        private string _customProxyUri = string.Empty;
+        private bool _customProxyTesting;
+        private CancellationTokenSource? _customProxyTestCts;
         private int _isProcessing;
         private int _selectedRegionIndex;
         private int _copyFeedbackVersion;
@@ -68,6 +75,7 @@ namespace DiscordTunnel
             InitializeVisuals();
 
             RegionList.ItemsSource = _regions;
+            LoadCustomProxySettings();
             SelectRegion(LoadSelectedRegion(), persist: false);
             _diagnostics.BeginSession(AppVersion, _regions[_selectedRegionIndex].Code, IsProcessElevated());
 
@@ -90,7 +98,7 @@ namespace DiscordTunnel
         private void Window_MouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.LeftButton != MouseButtonState.Pressed) return;
-            if (OverlayLayer.Visibility == Visibility.Visible || PrivacyModal.Visibility == Visibility.Visible || UpdateModal.Visibility == Visibility.Visible) return;
+            if (OverlayLayer.Visibility == Visibility.Visible || PrivacyModal.Visibility == Visibility.Visible || UpdateModal.Visibility == Visibility.Visible || CustomProxyModal.Visibility == Visibility.Visible) return;
 
             try { DragMove(); } catch (InvalidOperationException) { }
         }
@@ -99,7 +107,12 @@ namespace DiscordTunnel
         {
             if (e.Key != Key.Escape) return;
 
-            if (PrivacyModal.Visibility == Visibility.Visible)
+            if (CustomProxyModal.Visibility == Visibility.Visible)
+            {
+                if (!_customProxyTesting) HideCustomProxy();
+                e.Handled = true;
+            }
+            else if (PrivacyModal.Visibility == Visibility.Visible)
             {
                 HidePrivacy();
                 e.Handled = true;
@@ -171,6 +184,9 @@ namespace DiscordTunnel
             }
 
             StopAllEnginesSync();
+            _customProxyTestCts?.Cancel();
+            _customProxyTestCts?.Dispose();
+            _customProxy.Dispose();
             _dnsGate.Dispose();
             _udpDesync.Dispose();
             _socksRelay.Dispose();
@@ -302,7 +318,8 @@ namespace DiscordTunnel
 
             if (!_isConnected && Volatile.Read(ref _isProcessing) == 0)
             {
-                SetText(StatusSubLabel, $"Ready for {option.ShortName}", animate: persist);
+                string readyText = IsCustomProxyConfigured() ? "Ready for Custom Proxy" : $"Ready for {option.ShortName}";
+                SetText(StatusSubLabel, readyText, animate: persist);
             }
         }
 
@@ -398,6 +415,149 @@ namespace DiscordTunnel
             {
                 SetText(StatusSubLabel, _preCopyStatusText);
             }
+        }
+
+        private bool IsCustomProxyConfigured() => _customProxyEnabled && !string.IsNullOrWhiteSpace(_customProxyUri);
+
+        private void LoadCustomProxySettings()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RegistryPath);
+                if (key == null) return;
+                _customProxyEnabled = key.GetValue(RegistryCustomProxyEnabledValue) is int flag && flag == 1;
+                _customProxyUri = key.GetValue(RegistryCustomProxyUriValue) as string ?? string.Empty;
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+        }
+
+        private void SaveCustomProxySettings()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RegistryPath);
+                key?.SetValue(RegistryCustomProxyEnabledValue, _customProxyEnabled ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                key?.SetValue(RegistryCustomProxyUriValue, _customProxyUri, Microsoft.Win32.RegistryValueKind.String);
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+        }
+
+        private void CustomProxyMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            ClosePanel();
+            CustomProxyEnabledCheck.IsChecked = _customProxyEnabled;
+            CustomProxyUriBox.Text = _customProxyUri;
+            CustomProxyStatus.Visibility = Visibility.Collapsed;
+            CustomProxyStatus.Text = string.Empty;
+            UpdateCustomProxyPreview();
+            ShowCustomProxy();
+        }
+
+        private void CustomProxyModal_BackgroundMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource == CustomProxyModal && !_customProxyTesting) HideCustomProxy();
+        }
+
+        private void CustomProxyUriBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateCustomProxyPreview();
+
+        private void UpdateCustomProxyPreview()
+        {
+            string raw = CustomProxyUriBox.Text;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                CustomProxyPreview.Text = "No custom proxy configured.";
+                CustomProxyPreview.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#80848E"));
+                return;
+            }
+
+            if (ProxyUriParser.TryParse(raw, out var parsed, out string err) && parsed != null)
+            {
+                CustomProxyPreview.Text = $"Detected: {parsed.ProtocolLabel} \u2022 {parsed.DisplayName}";
+                CustomProxyPreview.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#4ADE80"));
+            }
+            else
+            {
+                CustomProxyPreview.Text = err;
+                CustomProxyPreview.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#EF4444"));
+            }
+        }
+
+        private void CustomProxyPasteBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (Clipboard.ContainsText())
+                {
+                    CustomProxyUriBox.Text = Clipboard.GetText().Trim();
+                    CustomProxyStatus.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch (Exception ex) when (ex is ExternalException or COMException) { }
+        }
+
+        private void CustomProxyClearBtn_Click(object sender, RoutedEventArgs e)
+        {
+            CustomProxyUriBox.Text = string.Empty;
+            CustomProxyStatus.Visibility = Visibility.Collapsed;
+            CustomProxyStatus.Text = string.Empty;
+        }
+
+        private async void CustomProxyTestBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (_customProxyTesting) return;
+            string raw = CustomProxyUriBox.Text.Trim();
+            if (string.IsNullOrEmpty(raw))
+            {
+                CustomProxyStatus.Text = "Enter a proxy or V2Ray URI first.";
+                CustomProxyStatus.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#EF4444"));
+                CustomProxyStatus.Visibility = Visibility.Visible;
+                return;
+            }
+
+            _customProxyTesting = true;
+            CustomProxyTestBtn.IsEnabled = false;
+            CustomProxySaveBtn.IsEnabled = false;
+            CustomProxyTestBtn.Content = "Testing...";
+            CustomProxyStatus.Text = "Testing connection to Discord Gateway...";
+            CustomProxyStatus.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#B5BAC1"));
+            CustomProxyStatus.Visibility = Visibility.Visible;
+
+            var cts = new CancellationTokenSource();
+            var prev = Interlocked.Exchange(ref _customProxyTestCts, cts);
+            prev?.Cancel();
+            prev?.Dispose();
+
+            try
+            {
+                var (ok, message) = await CustomProxyService.TestAsync(_coreDir, raw, cts.Token);
+                CustomProxyStatus.Text = message;
+                CustomProxyStatus.Foreground = new System.Windows.Media.SolidColorBrush(Hex(ok ? "#4ADE80" : "#EF4444"));
+            }
+            finally
+            {
+                _customProxyTesting = false;
+                CustomProxyTestBtn.IsEnabled = true;
+                CustomProxySaveBtn.IsEnabled = true;
+                CustomProxyTestBtn.Content = "Test";
+                if (ReferenceEquals(_customProxyTestCts, cts))
+                {
+                    _customProxyTestCts = null;
+                    cts.Dispose();
+                }
+            }
+        }
+
+        private void CustomProxySaveBtn_Click(object sender, RoutedEventArgs e)
+        {
+            _customProxyUri = CustomProxyUriBox.Text.Trim();
+            _customProxyEnabled = CustomProxyEnabledCheck.IsChecked == true && !string.IsNullOrEmpty(_customProxyUri);
+            SaveCustomProxySettings();
+            if (!_isConnected && Volatile.Read(ref _isProcessing) == 0)
+            {
+                var option = _regions[_selectedRegionIndex];
+                SetText(StatusSubLabel, IsCustomProxyConfigured() ? "Ready for Custom Proxy" : $"Ready for {option.ShortName}");
+            }
+            HideCustomProxy();
         }
 
         private void PrivacyMenuItem_Click(object sender, RoutedEventArgs e)
@@ -497,8 +657,11 @@ namespace DiscordTunnel
             var token = newCts.Token;
             var selected = _regions[_selectedRegionIndex];
             bool isElevated = IsProcessElevated();
+            bool isCellular = SystemUtilities.IsCellularOrTetheredNetwork();
+            string networkLabel = isCellular ? "Cellular/Tethered" : "Broadband/Wi-Fi";
+            bool customMode = IsCustomProxyConfigured();
             _lastSystemDnsSummary = "pending";
-            _diagnostics.BeginSession(AppVersion, selected.Code, isElevated);
+            _diagnostics.BeginSession(AppVersion, selected.Code, isElevated, networkLabel, customMode ? "enabled" : "off");
 
             try
             {
@@ -516,6 +679,79 @@ namespace DiscordTunnel
                     Thread.Sleep(200);
                     SystemUtilities.FlushDnsCache();
                 }, token);
+
+                if (customMode)
+                {
+                    if (!ProxyUriParser.TryParse(_customProxyUri, out var parsed, out string parseError) || parsed == null)
+                    {
+                        _diagnostics.BeginSession(AppVersion, selected.Code, isElevated, networkLabel, "invalid");
+                        throw new InvalidOperationException(parseError);
+                    }
+
+                    _diagnostics.BeginSession(AppVersion, selected.Code, isElevated, networkLabel, parsed.ProtocolLabel);
+                    SetText(StatusSubLabel, $"Connecting via {parsed.ProtocolLabel}");
+                    SetPill(true, $"Custom Proxy ({parsed.ProtocolLabel})");
+                    await EnsureRelayListeningAsync("CUSTOM", token);
+
+                    var sw = Stopwatch.StartNew();
+                    bool upReady = true;
+                    string customError = string.Empty;
+
+                    if (parsed.Kind == ProxyTransportKind.Xray)
+                    {
+                        int xrayPort = SocksRelayService.ReserveFreeLoopbackPort();
+                        var (ok, err) = await _customProxy.StartAsync(_coreDir, parsed, xrayPort, token);
+                        if (!ok)
+                        {
+                            upReady = false;
+                            customError = err;
+                        }
+                        else
+                        {
+                            _socksRelay.ConfigureUpstream(SocksRelayService.UpstreamMode.CustomSocks5, "127.0.0.1", xrayPort);
+                        }
+                    }
+                    else if (parsed.Kind == ProxyTransportKind.Socks5)
+                    {
+                        _socksRelay.ConfigureUpstream(SocksRelayService.UpstreamMode.CustomSocks5, parsed.Host, parsed.Port, parsed.Username, parsed.Password);
+                    }
+                    else
+                    {
+                        _socksRelay.ConfigureUpstream(SocksRelayService.UpstreamMode.CustomHttp, parsed.Host, parsed.Port, parsed.Username, parsed.Password);
+                    }
+
+                    if (!upReady)
+                    {
+                        sw.Stop();
+                        _diagnostics.RecordStep("CUSTOM", parsed.ProtocolLabel, false, false, false, sw.ElapsedMilliseconds, false, customError, "down");
+                        await Task.Run(() => StopAllEnginesSync());
+                        SetUiFailedState(customError);
+                        return;
+                    }
+
+                    ConnectBtn.Content = "Verifying...";
+                    var customResult = await _verifier.VerifyAsync(2, token);
+                    sw.Stop();
+                    _diagnostics.RecordStep("CUSTOM", parsed.ProtocolLabel, false, false, true, sw.ElapsedMilliseconds, customResult.Success, customResult.Detail, "custom");
+                    _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
+
+                    if (customResult.Success)
+                    {
+                        _activeRegionCode = "CUSTOM";
+                        _activeStrategyLabel = parsed.ProtocolLabel;
+                        _activeProfileName = $"Custom Proxy ({parsed.ProtocolLabel})";
+                        SystemUtilities.DeployDiscordBridge(_coreDir);
+                        SystemUtilities.EnableBrowserProxy();
+                        SetUiState(true, customResult.LatencyMs, _activeProfileName);
+                        StartBackgroundPing();
+                    }
+                    else
+                    {
+                        await Task.Run(() => StopAllEnginesSync());
+                        SetUiFailedState(customResult.Detail);
+                    }
+                    return;
+                }
 
                 var (systemDnsClean, dnsSummary) = await _dnsService.ProbeSystemDnsAsync("discord.com", token);
                 var (mediaDnsClean, mediaDnsSummary) = await _dnsService.ProbeSystemDnsAsync("latency.discord.media", token);
@@ -538,7 +774,7 @@ namespace DiscordTunnel
                 await EnsureRelayListeningAsync(selected.Code, token);
 
                 bool isAuto = selected.Code == RegionCatalog.AutoCode;
-                var steps = await BuildStrategyQueueAsync(selected, token);
+                var steps = await BuildStrategyQueueAsync(selected, isCellular, token);
                 bool multiStep = steps.Count > 1;
                 string failure = "Discord Gateway unreachable.";
                 long latency = 0;
@@ -722,7 +958,7 @@ namespace DiscordTunnel
             }
         }
 
-        private async Task<List<(RegionOption Region, BypassStrategy Strategy)>> BuildStrategyQueueAsync(RegionOption selected, CancellationToken token)
+        private async Task<List<(RegionOption Region, BypassStrategy Strategy)>> BuildStrategyQueueAsync(RegionOption selected, bool preferCellular, CancellationToken token)
         {
             var queue = new List<(RegionOption Region, BypassStrategy Strategy)>();
             IReadOnlyList<RegionOption> regions;
@@ -739,7 +975,7 @@ namespace DiscordTunnel
 
             foreach (var region in regions)
             {
-                foreach (var strategy in region.Strategies)
+                foreach (var strategy in RegionCatalog.GetOrderedStrategies(region, preferCellular))
                 {
                     queue.Add((region, strategy));
                 }
@@ -943,12 +1179,14 @@ namespace DiscordTunnel
 
         private void StopProcessesAndDriverSync()
         {
+            _customProxy.Stop();
             _dnsGate.Stop();
             _udpDesync.Stop();
             StopProcess(ref _proxyProcess);
             StopProcess(ref _tunnelProcess);
 
             SystemUtilities.TerminateProcessByName("ciadpi");
+            SystemUtilities.TerminateProcessByName("xray");
             SystemUtilities.TerminateProcessByName("winws");
             SystemUtilities.TerminateProcessByName("DiscordShieldEngine");
             SystemUtilities.TerminateProcessByName("goodbyedpi");

@@ -22,6 +22,7 @@ namespace DiscordTunnel
         private FrameworkElement? _openPanel;
         private int _panelVersion;
         private int _privacyVersion;
+        private int _customProxyVersion;
         private bool _cancelVisible;
 
         private static Color Hex(string value) => (Color)ColorConverter.ConvertFromString(value);
@@ -160,6 +161,31 @@ namespace DiscordTunnel
             scale.ScaleY = 0.9;
             panel.Visibility = Visibility.Collapsed;
             RegionSelector.Tag = null;
+        }
+
+        private void ShowCustomProxy()
+        {
+            _customProxyVersion++;
+            CustomProxyModal.Visibility = Visibility.Visible;
+
+            CustomProxyModal.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180)) { EasingFunction = EaseOut });
+            CustomProxyScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(300)) { EasingFunction = EaseOutStrong });
+            CustomProxyScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(300)) { EasingFunction = EaseOutStrong });
+        }
+
+        private void HideCustomProxy()
+        {
+            int version = ++_customProxyVersion;
+
+            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(140)) { EasingFunction = EaseOut };
+            fade.Completed += (_, _) =>
+            {
+                if (version == _customProxyVersion) CustomProxyModal.Visibility = Visibility.Collapsed;
+            };
+
+            CustomProxyModal.BeginAnimation(OpacityProperty, fade);
+            CustomProxyScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, TimeSpan.FromMilliseconds(140)) { EasingFunction = EaseOut });
+            CustomProxyScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, TimeSpan.FromMilliseconds(140)) { EasingFunction = EaseOut });
         }
 
         private void ShowPrivacy()

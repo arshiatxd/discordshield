@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -19,8 +21,12 @@ import com.discordshield.app.data.PreferencesStore
 import com.discordshield.app.engine.CleanDnsService
 import com.discordshield.app.engine.DiagnosticTracker
 import com.discordshield.app.engine.GatewayVerifier
+import com.discordshield.app.engine.ProxyTransportKind
+import com.discordshield.app.engine.ProxyUriParser
 import com.discordshield.app.engine.RegionCatalog
 import com.discordshield.app.engine.SocksRelayServer
+import com.discordshield.app.engine.XrayRunner
+import com.discordshield.app.model.BypassStrategy
 import com.discordshield.app.model.ConnectionPhase
 import com.discordshield.app.model.RegionOption
 import com.discordshield.app.model.TunnelUiState
@@ -44,9 +50,13 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class DiscordShieldVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val dnsService = CleanDnsService()
+    private val dnsService = CleanDnsService(
+        socketProtector = { protect(it) },
+        datagramProtector = { protect(it) }
+    )
     private val verifier = GatewayVerifier(LOCAL_SOCKS_PORT)
     private val diagnostics = DiagnosticTracker()
+    private val xrayRunner = XrayRunner()
     private lateinit var prefs: PreferencesStore
 
     private var socksRelay: SocksRelayServer? = null
@@ -62,10 +72,15 @@ class DiscordShieldVpnService : VpnService() {
         ensureNotificationChannel()
         _uiState.update {
             val reg = RegionCatalog.find(prefs.selectedRegionCode)
+            val customOn = prefs.customProxyEnabled && prefs.customProxyUri.isNotBlank()
             it.copy(
                 selectedRegionCode = reg.code,
                 splitTunnelEnabled = prefs.splitTunnelEnabled,
-                subStatusText = if (it.phase == ConnectionPhase.DISCONNECTED) "Ready for ${reg.shortName}" else it.subStatusText
+                subStatusText = if (it.phase == ConnectionPhase.DISCONNECTED) {
+                    if (customOn) "Ready for Custom Proxy" else "Ready for ${reg.shortName}"
+                } else {
+                    it.subStatusText
+                }
             )
         }
     }
@@ -104,21 +119,35 @@ class DiscordShieldVpnService : VpnService() {
         super.onDestroy()
     }
 
+    private fun isOnCellularNetwork(): Boolean {
+        return try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun beginConnect(regionCode: String, splitTunnel: Boolean) {
         if (connectJob?.isActive == true) return
         pingJob?.cancel()
 
         val selected = RegionCatalog.find(regionCode)
         val isAuto = selected.code == RegionCatalog.AUTO_CODE
-        diagnostics.beginSession(BuildConfig.VERSION_NAME, selected.code, splitTunnel)
+        val isCellular = isOnCellularNetwork()
+        val networkLabel = if (isCellular) "Cellular" else "Wi-Fi"
+        val customEnabled = prefs.customProxyEnabled && prefs.customProxyUri.isNotBlank()
 
         _uiState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTING,
                 statusText = "CONNECTING...",
-                subStatusText = "Starting Discord Shield engine",
+                subStatusText = if (customEnabled) "Starting custom proxy" else "Starting Discord Shield engine",
                 buttonText = "Connecting...",
-                pillText = "Initializing bypass engine",
+                pillText = if (customEnabled) "Initializing custom proxy" else "Initializing bypass engine",
                 pillVisible = true,
                 selectedRegionCode = selected.code,
                 splitTunnelEnabled = splitTunnel,
@@ -133,65 +162,143 @@ class DiscordShieldVpnService : VpnService() {
                 dnsService.clearCache()
                 val relay = ensureRelayStarted()
 
-                val queue = buildStrategyQueue(selected)
-                val multiStep = queue.size > 1
                 var connected = false
                 var latency = 0L
                 var failure = "Discord Gateway unreachable."
                 var activeProfile = selected.shortName
 
-                for ((index, pair) in queue.withIndex()) {
-                    val (region, strategy) = pair
+                if (customEnabled) {
+                    val parsedResult = ProxyUriParser.parse(prefs.customProxyUri)
+                    val parsed = parsedResult.getOrElse {
+                        diagnostics.beginSession(BuildConfig.VERSION_NAME, selected.code, splitTunnel, networkLabel, "invalid")
+                        throw IllegalArgumentException(it.message ?: "Invalid custom proxy URI")
+                    }
+                    diagnostics.beginSession(BuildConfig.VERSION_NAME, selected.code, splitTunnel, networkLabel, parsed.protocolLabel)
                     _uiState.update {
                         it.copy(
-                            subStatusText = if (multiStep) {
-                                "Testing (${index + 1}/${queue.size}): ${region.shortName} (${strategy.label})"
-                            } else {
-                                "Applying ${region.shortName}"
-                            },
-                            pillText = region.description,
+                            subStatusText = "Connecting via ${parsed.protocolLabel}",
+                            pillText = "Custom Proxy (${parsed.protocolLabel})",
                             pillVisible = true
                         )
                     }
 
                     val stepStart = System.currentTimeMillis()
-                    val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
-                    relay.setBackendPort(backendPort)
-
-                    val fullArgs = buildList {
-                        add(strategy.proxyArgs.first())
-                        add("-i")
-                        add("127.0.0.1")
-                        add("-p")
-                        add(backendPort.toString())
-                        addAll(strategy.proxyArgs.drop(1))
-                    }.toTypedArray()
-
-                    startByeDpi(fullArgs)
-                    val alive = waitForLoopbackPort(backendPort, if (multiStep) 1400L else 1800L)
-                    if (!alive) {
-                        val elapsed = System.currentTimeMillis() - stepStart
-                        failure = "Proxy engine exited"
-                        diagnostics.recordStep(region.code, strategy.label, false, elapsed, false, failure)
-                        stopByeDpiSync()
-                        continue
+                    when (parsed.kind) {
+                        ProxyTransportKind.XRAY -> {
+                            val xrayPort = SocksRelayServer.reserveFreeLoopbackPort()
+                            val startRes = xrayRunner.start(applicationInfo.nativeLibraryDir, cacheDir, parsed, xrayPort)
+                            if (startRes.isFailure) {
+                                failure = startRes.exceptionOrNull()?.message ?: "Xray failed to start"
+                                diagnostics.recordStep("CUSTOM", parsed.protocolLabel, false, System.currentTimeMillis() - stepStart, false, failure)
+                            } else {
+                                relay.setUpstream(
+                                    SocksRelayServer.UpstreamConfig(
+                                        mode = SocksRelayServer.UpstreamMode.SOCKS5,
+                                        host = "127.0.0.1",
+                                        port = xrayPort,
+                                        routeAllThroughUpstream = !splitTunnel
+                                    )
+                                )
+                            }
+                        }
+                        ProxyTransportKind.SOCKS5 -> {
+                            relay.setUpstream(
+                                SocksRelayServer.UpstreamConfig(
+                                    mode = SocksRelayServer.UpstreamMode.SOCKS5,
+                                    host = parsed.host,
+                                    port = parsed.port,
+                                    username = parsed.username,
+                                    password = parsed.password,
+                                    routeAllThroughUpstream = !splitTunnel
+                                )
+                            )
+                        }
+                        ProxyTransportKind.HTTP -> {
+                            relay.setUpstream(
+                                SocksRelayServer.UpstreamConfig(
+                                    mode = SocksRelayServer.UpstreamMode.HTTP,
+                                    host = parsed.host,
+                                    port = parsed.port,
+                                    username = parsed.username,
+                                    password = parsed.password,
+                                    routeAllThroughUpstream = !splitTunnel
+                                )
+                            )
+                        }
                     }
 
-                    _uiState.update { it.copy(buttonText = "Verifying...") }
-                    val result = verifier.verify(if (multiStep) 1 else 2)
-                    val elapsed = System.currentTimeMillis() - stepStart
-                    diagnostics.recordStep(region.code, strategy.label, alive, elapsed, result.success, result.detail)
-                    recordRelayDiagnostics(relay)
+                    if (relay.getUpstream().port > 0) {
+                        _uiState.update { it.copy(buttonText = "Verifying...") }
+                        val result = verifier.verify(2)
+                        val elapsed = System.currentTimeMillis() - stepStart
+                        diagnostics.recordStep("CUSTOM", parsed.protocolLabel, true, elapsed, result.success, result.detail)
+                        recordRelayDiagnostics(relay)
+                        if (result.success) {
+                            connected = true
+                            latency = result.latencyMs
+                            activeProfile = "Custom Proxy (${parsed.protocolLabel})"
+                        } else {
+                            failure = result.detail
+                        }
+                    }
+                } else {
+                    diagnostics.beginSession(BuildConfig.VERSION_NAME, selected.code, splitTunnel, networkLabel, "off")
+                    val queue = buildStrategyQueue(selected, isCellular)
+                    val multiStep = queue.size > 1
 
-                    if (result.success) {
-                        connected = true
-                        latency = result.latencyMs
-                        activeProfile = if (isAuto) "Auto (${region.shortName})" else "${region.shortName} \u2022 ${strategy.label}"
-                        break
-                    } else {
-                        failure = result.detail
-                        stopByeDpiSync()
-                        delay(200L)
+                    for ((index, pair) in queue.withIndex()) {
+                        val (region, strategy) = pair
+                        _uiState.update {
+                            it.copy(
+                                subStatusText = if (multiStep) {
+                                    "Testing (${index + 1}/${queue.size}): ${region.shortName} (${strategy.label})"
+                                } else {
+                                    "Applying ${region.shortName}"
+                                },
+                                pillText = "${region.description} \u2022 $networkLabel",
+                                pillVisible = true
+                            )
+                        }
+
+                        val stepStart = System.currentTimeMillis()
+                        val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
+                        relay.setBackendPort(backendPort)
+
+                        val fullArgs = buildList {
+                            add(strategy.proxyArgs.first())
+                            add("-i")
+                            add("127.0.0.1")
+                            add("-p")
+                            add(backendPort.toString())
+                            addAll(strategy.proxyArgs.drop(1))
+                        }.toTypedArray()
+
+                        startByeDpi(fullArgs)
+                        val alive = waitForLoopbackPort(backendPort, if (multiStep) 1400L else 1800L)
+                        if (!alive) {
+                            val elapsed = System.currentTimeMillis() - stepStart
+                            failure = "Proxy engine exited"
+                            diagnostics.recordStep(region.code, strategy.label, false, elapsed, false, failure)
+                            stopByeDpiSync()
+                            continue
+                        }
+
+                        _uiState.update { it.copy(buttonText = "Verifying...") }
+                        val result = verifier.verify(if (multiStep) 1 else 2)
+                        val elapsed = System.currentTimeMillis() - stepStart
+                        diagnostics.recordStep(region.code, strategy.label, alive, elapsed, result.success, result.detail)
+                        recordRelayDiagnostics(relay)
+
+                        if (result.success) {
+                            connected = true
+                            latency = result.latencyMs
+                            activeProfile = if (isAuto) "Auto (${region.shortName})" else "${region.shortName} \u2022 ${strategy.label}"
+                            break
+                        } else {
+                            failure = result.detail
+                            stopByeDpiSync()
+                            delay(200L)
+                        }
                     }
                 }
 
@@ -217,13 +324,14 @@ class DiscordShieldVpnService : VpnService() {
                 startVpnTunnel(splitTunnel)
                 recordRelayDiagnostics(relay)
 
+                val pillLabel = if (customEnabled) "$activeProfile  \u2022  Active" else "$activeProfile  \u2022  Bypass active"
                 _uiState.update {
                     it.copy(
                         phase = ConnectionPhase.CONNECTED,
                         statusText = "CONNECTED",
                         subStatusText = "Gateway verified  \u2022  $latency ms latency",
                         buttonText = "Disconnect",
-                        pillText = "$activeProfile  \u2022  Bypass active",
+                        pillText = pillLabel,
                         pillVisible = true,
                         latencyMs = latency,
                         activeProfileName = activeProfile,
@@ -352,8 +460,8 @@ class DiscordShieldVpnService : VpnService() {
             appendLine("mapdns:")
             appendLine("  address: $MAPDNS_IPV4")
             appendLine("  port: 53")
-            appendLine("  network: 100.64.0.0")
-            appendLine("  netmask: 255.192.0.0")
+            appendLine("  network: 198.18.128.0")
+            appendLine("  netmask: 255.255.128.0")
             appendLine("  cache-size: 10000")
             appendLine("misc:")
             appendLine("  task-stack-size: 86016")
@@ -466,7 +574,15 @@ class DiscordShieldVpnService : VpnService() {
         val quic = loadAssetOrFallback("drover-packet.bin", 1200)
         val stun = loadAssetOrFallback("stun.bin", 100)
         val dtls = loadAssetOrFallback("dtls_clienthello_w3_org.bin", 226)
-        return SocksRelayServer(dnsService, LOCAL_SOCKS_PORT, quic, stun, dtls).also {
+        return SocksRelayServer(
+            dnsService = dnsService,
+            listenPort = LOCAL_SOCKS_PORT,
+            quicDecoy = quic,
+            stunDecoy = stun,
+            dtlsDecoy = dtls,
+            socketProtector = { protect(it) },
+            datagramProtector = { protect(it) }
+        ).also {
             it.start()
             socksRelay = it
         }
@@ -519,17 +635,23 @@ class DiscordShieldVpnService : VpnService() {
 
         socksRelay?.stop()
         socksRelay = null
+        xrayRunner.stop()
         stopByeDpiSync()
     }
 
-    private suspend fun buildStrategyQueue(selected: RegionOption): List<Pair<RegionOption, com.discordshield.app.model.BypassStrategy>> {
+    private suspend fun buildStrategyQueue(
+        selected: RegionOption,
+        preferCellular: Boolean
+    ): List<Pair<RegionOption, BypassStrategy>> {
         val regions = if (selected.code == RegionCatalog.AUTO_CODE) {
             _uiState.update { it.copy(subStatusText = "Detecting your network") }
             RegionCatalog.buildAutoQueue()
         } else {
             listOf(selected)
         }
-        return regions.flatMap { region -> region.strategies.map { region to it } }
+        return regions.flatMap { region ->
+            RegionCatalog.orderedStrategies(region, preferCellular).map { region to it }
+        }
     }
 
     private fun isPackageInstalled(pkg: String): Boolean {
@@ -632,7 +754,7 @@ class DiscordShieldVpnService : VpnService() {
         const val EXTRA_SPLIT_TUNNEL = "split_tunnel"
 
         private const val LOCAL_SOCKS_PORT = 1080
-        private const val TUN_MTU = 8500
+        private const val TUN_MTU = 1400
         private const val TUN_IPV4 = "198.18.0.1"
         private const val TUN_IPV6 = "fc00::1"
         private const val MAPDNS_IPV4 = "198.18.0.2"
@@ -645,13 +767,13 @@ class DiscordShieldVpnService : VpnService() {
         @Volatile
         private var lastDiagnosticsProvider: (() -> String)? = null
 
-        fun updateRegionSelection(code: String) {
+        fun updateRegionSelection(code: String, customProxyActive: Boolean = false) {
             val reg = RegionCatalog.find(code)
             _uiState.update {
                 it.copy(
                     selectedRegionCode = reg.code,
                     subStatusText = if (it.phase == ConnectionPhase.DISCONNECTED || it.phase == ConnectionPhase.FAILED) {
-                        "Ready for ${reg.shortName}"
+                        if (customProxyActive) "Ready for Custom Proxy" else "Ready for ${reg.shortName}"
                     } else {
                         it.subStatusText
                     }

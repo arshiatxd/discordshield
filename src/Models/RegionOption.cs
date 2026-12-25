@@ -8,6 +8,7 @@ namespace DiscordTunnel.Models
         public string Label { get; init; } = string.Empty;
         public string EngineArguments { get; init; } = string.Empty;
         public string ProxyArguments { get; init; } = string.Empty;
+        public bool CellularFriendly { get; init; }
     }
 
     public sealed class RegionOption : INotifyPropertyChanged

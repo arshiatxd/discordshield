@@ -44,7 +44,7 @@ WizardStyle=modern
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-CloseApplicationsFilter=DiscordTunnel.exe,winws.exe,DiscordShieldEngine.exe,ciadpi.exe
+CloseApplicationsFilter=DiscordTunnel.exe,winws.exe,DiscordShieldEngine.exe,ciadpi.exe,xray.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -73,6 +73,7 @@ Source: "{#SourceDir}\Core\WinDivert.dll"; DestDir: "{app}\Core"; Flags: ignorev
 Source: "{#SourceDir}\Core\WinDivert64.sys"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\discord-list.txt"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\ciadpi.exe"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\xray.exe"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\version.dll"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\drover.ini"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\drover-packet.bin"; DestDir: "{app}\Core"; Flags: ignoreversion

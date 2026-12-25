@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -145,6 +147,7 @@ namespace DiscordTunnel.Services
         public static void CleanupLegacyArtifacts()
         {
             TerminateProcessByName("ciadpi");
+            TerminateProcessByName("xray");
             TerminateProcessByName("winws");
             TerminateProcessByName("DiscordShieldEngine");
             TerminateProcessByName("goodbyedpi");
@@ -297,6 +300,53 @@ namespace DiscordTunnel.Services
             _pacListener = null;
             _pacCts?.Dispose();
             _pacCts = null;
+        }
+
+        public static bool IsCellularOrTetheredNetwork()
+        {
+            try
+            {
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+
+                    if (ni.NetworkInterfaceType is NetworkInterfaceType.Wwanpp or NetworkInterfaceType.Wwanpp2)
+                    {
+                        return true;
+                    }
+
+                    string meta = $"{ni.Name} {ni.Description}";
+                    if (meta.Contains("RNDIS", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("mobile", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("cellular", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("tether", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("hotspot", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("android", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("iphone", StringComparison.OrdinalIgnoreCase)
+                        || meta.Contains("apple mobile", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    var props = ni.GetIPProperties();
+                    foreach (var gw in props.GatewayAddresses)
+                    {
+                        if (gw.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        string ip = gw.Address.ToString();
+                        if (ip.StartsWith("192.168.42.", StringComparison.Ordinal)
+                            || ip.StartsWith("192.168.43.", StringComparison.Ordinal)
+                            || ip.StartsWith("172.20.10.", StringComparison.Ordinal)
+                            || ip.StartsWith("192.168.137.", StringComparison.Ordinal))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return false;
         }
 
         private static void DeleteFileQuietly(string path)

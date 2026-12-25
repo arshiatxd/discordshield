@@ -20,6 +20,8 @@ class DiagnosticTracker {
     private val steps = mutableListOf<StepRecord>()
     private var appVersion = "2.0.0"
     private var regionCode = "AUTO"
+    private var networkType = "Wi-Fi"
+    private var customProxyStatus = "off"
     private var startedUtc = ""
     private var dohStatus = "pending"
     private var splitTunnel = true
@@ -33,7 +35,13 @@ class DiagnosticTracker {
     private var tunError = ""
     private var voiceStats = UdpVoiceRelay.VoiceStats(0, 0, 0, 0, 0)
 
-    fun beginSession(version: String, region: String, splitTunnelEnabled: Boolean) {
+    fun beginSession(
+        version: String,
+        region: String,
+        splitTunnelEnabled: Boolean,
+        network: String = "Wi-Fi",
+        customProxy: String = "off"
+    ) {
         val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -41,6 +49,8 @@ class DiagnosticTracker {
             appVersion = version.trimStart('v', 'V')
             regionCode = region
             splitTunnel = splitTunnelEnabled
+            networkType = network
+            customProxyStatus = customProxy
             startedUtc = sdf.format(Date())
             dohStatus = "pending"
             totalConnections = 0L
@@ -101,6 +111,8 @@ class DiagnosticTracker {
         sb.appendLine("Discord Shield Android Diagnostics")
         sb.appendLine("Version: v$appVersion")
         sb.appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+        sb.appendLine("Network: $networkType")
+        sb.appendLine("Custom Proxy: $customProxyStatus")
         sb.appendLine("Region: $regionCode")
         sb.appendLine("Split Tunnel: ${if (splitTunnel) "Discord & browsers" else "All apps"}")
         sb.appendLine("Started: $startedUtc")

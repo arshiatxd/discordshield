@@ -14,11 +14,29 @@ using System.Threading.Tasks;
 
 public sealed class CleanDnsService : IDisposable
 {
+    private static readonly string[] DiscordGatewayDomains = new[]
+    {
+        "gateway.discord.gg"
+    };
+
+    private static readonly string[] DiscordCdnDomains = new[]
+    {
+        "cdn.discordapp.com"
+    };
+
+    private static readonly string[] DiscordMediaDomains = new[]
+    {
+        "media.discordapp.net",
+        "images-ext-1.discordapp.net",
+        "images-ext-2.discordapp.net"
+    };
+
     private static readonly string[] DiscordEdgeDomains = new[]
     {
         "discord.com",
         "discord.gg",
         "discordapp.com",
+        "status.discord.com",
         "latency.discord.media",
         "discordcdn.com",
         "discord.co",
@@ -29,10 +47,7 @@ public sealed class CleanDnsService : IDisposable
         "discordstatus.com",
         "dis.gd",
         "inv.wtf",
-        "discordsays.com",
-        "media.discordapp.net",
-        "images-ext-1.discordapp.net",
-        "images-ext-2.discordapp.net"
+        "discordsays.com"
     };
 
     private static readonly string[] DiscordStaticDomains = new[]
@@ -56,12 +71,40 @@ public sealed class CleanDnsService : IDisposable
         "dl.discordapp.net"
     };
 
+    private static readonly string[] DiscordGatewayEdgeIps = new[]
+    {
+        "162.159.135.234",
+        "162.159.136.234",
+        "162.159.134.234",
+        "162.159.130.234",
+        "162.159.133.234"
+    };
+
+    private static readonly string[] DiscordCdnEdgeIps = new[]
+    {
+        "162.159.130.233",
+        "162.159.133.233",
+        "162.159.134.233",
+        "162.159.135.233",
+        "162.159.129.233"
+    };
+
+    private static readonly string[] DiscordMediaEdgeIps = new[]
+    {
+        "162.159.129.232",
+        "162.159.130.232",
+        "162.159.128.232",
+        "162.159.133.232",
+        "162.159.134.232"
+    };
+
     private static readonly string[] DiscordCloudflareEdgeIps = new[]
     {
         "162.159.135.232",
         "162.159.136.232",
         "162.159.137.232",
-        "162.159.138.232"
+        "162.159.138.232",
+        "162.159.128.233"
     };
 
     private static readonly string[] DiscordStaticIps = new[]
@@ -137,6 +180,9 @@ public sealed class CleanDnsService : IDisposable
         "https://8.8.8.8/dns-query",
         "https://8.8.4.4/dns-query",
         "https://9.9.9.9/dns-query",
+        "https://94.140.14.14/dns-query",
+        "https://[2606:4700:4700::1111]/dns-query",
+        "https://[2001:4860:4860::8888]/dns-query",
         "https://dns.google/dns-query",
         "https://dns.adguard-dns.com/dns-query"
     };
@@ -708,6 +754,21 @@ public sealed class CleanDnsService : IDisposable
         if (MatchesAnyDomain(normalized, DiscordLegacyDlDomains))
         {
             return DiscordLegacyDlIps;
+        }
+
+        if (MatchesAnyDomain(normalized, DiscordGatewayDomains))
+        {
+            return DiscordGatewayEdgeIps;
+        }
+
+        if (MatchesAnyDomain(normalized, DiscordCdnDomains))
+        {
+            return DiscordCdnEdgeIps;
+        }
+
+        if (MatchesAnyDomain(normalized, DiscordMediaDomains))
+        {
+            return DiscordMediaEdgeIps;
         }
 
         if (MatchesAnyDomain(normalized, DiscordEdgeDomains))

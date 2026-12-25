@@ -1,5 +1,9 @@
 package com.discordshield.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,30 +18,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.discordshield.app.engine.ProxyUriParser
 import com.discordshield.app.engine.UpdateInfo
 import com.discordshield.app.model.RegionOption
 import com.discordshield.app.ui.theme.ShieldColors
@@ -120,6 +131,7 @@ fun RegionDropdownOverlay(
 
 @Composable
 fun MenuOverlay(
+    onOpenCustomProxy: () -> Unit,
     onCopyDiagnostics: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onDismiss: () -> Unit
@@ -137,7 +149,7 @@ fun MenuOverlay(
         Column(
             modifier = Modifier
                 .padding(top = 64.dp, end = 22.dp)
-                .width(204.dp)
+                .width(218.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(ShieldColors.SurfaceDark)
                 .border(1.dp, ShieldColors.FrameBorder, RoundedCornerShape(18.dp))
@@ -148,6 +160,7 @@ fun MenuOverlay(
                     onClick = {}
                 )
         ) {
+            MenuRow("Custom Proxy / V2Ray", onOpenCustomProxy)
             MenuRow("Copy Diagnostics", onCopyDiagnostics)
             MenuRow("Privacy Policy", onOpenPrivacy)
         }
@@ -169,6 +182,241 @@ private fun MenuRow(label: String, onClick: () -> Unit) {
             text = label,
             color = ShieldColors.TextSecondary,
             fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+fun CustomProxyModalOverlay(
+    enabled: Boolean,
+    uriText: String,
+    testing: Boolean,
+    statusText: String,
+    statusSuccess: Boolean?,
+    onEnabledChange: (Boolean) -> Unit,
+    onUriChange: (String) -> Unit,
+    onPaste: () -> Unit,
+    onClear: () -> Unit,
+    onTest: () -> Unit,
+    onSave: () -> Unit,
+    onClose: () -> Unit
+) {
+    val parsedPreview = remember(uriText) {
+        if (uriText.isBlank()) null else ProxyUriParser.parse(uriText)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ShieldColors.ModalScrim)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+                onClick = onClose
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(326.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ShieldColors.SurfaceDark)
+                .border(1.dp, ShieldColors.FrameBorder, RoundedCornerShape(24.dp))
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = {}
+                )
+        ) {
+            Text(
+                text = "Custom Proxy / V2Ray",
+                color = ShieldColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Route through your own vless://, vmess://, trojan://, ss://, socks5://, http:// URI, or Xray JSON.",
+                color = ShieldColors.TextMuted,
+                fontSize = 11.3.sp,
+                lineHeight = 15.5.sp
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ShieldColors.SurfaceCard)
+                    .border(1.dp, ShieldColors.SurfaceCardBorder, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val trackColor by animateColorAsState(
+                    targetValue = if (enabled) ShieldColors.SuccessGreen else ShieldColors.TrackOff,
+                    animationSpec = tween(200),
+                    label = "cpTrack"
+                )
+                val thumbOffset by animateDpAsState(
+                    targetValue = if (enabled) 19.dp else 3.dp,
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    label = "cpThumb"
+                )
+                Box(
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 22.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(trackColor)
+                        .clickable { onEnabledChange(!enabled) },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = thumbOffset)
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Use Custom Proxy / V2Ray",
+                    color = ShieldColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Proxy URI or JSON",
+                    color = ShieldColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallChipButton("Paste", onPaste)
+                    SmallChipButton("Clear", onClear)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF141518))
+                    .border(1.dp, ShieldColors.SurfaceBorder, RoundedCornerShape(14.dp))
+                    .padding(10.dp)
+            ) {
+                if (uriText.isEmpty()) {
+                    Text(
+                        text = "vless://...  vmess://...  trojan://...\nss://...  socks5://127.0.0.1:10808",
+                        color = ShieldColors.TextFooter,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                BasicTextField(
+                    value = uriText,
+                    onValueChange = onUriChange,
+                    textStyle = TextStyle(
+                        color = ShieldColors.TextPrimary,
+                        fontSize = 11.2.sp,
+                        lineHeight = 15.sp
+                    ),
+                    cursorBrush = SolidColor(ShieldColors.BlurpleLight),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            val previewText = when {
+                parsedPreview == null -> "No custom proxy configured."
+                parsedPreview.isSuccess -> {
+                    val p = parsedPreview.getOrNull()!!
+                    "Detected: ${p.protocolLabel} \u2022 ${p.displayName}"
+                }
+                else -> parsedPreview.exceptionOrNull()?.message ?: "Invalid URI"
+            }
+            val previewColor = when {
+                parsedPreview == null -> ShieldColors.TextFooter
+                parsedPreview.isSuccess -> ShieldColors.SuccessGreenText
+                else -> ShieldColors.ErrorRed
+            }
+            Text(
+                text = previewText,
+                color = previewColor,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (statusText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                val sColor = when (statusSuccess) {
+                    true -> ShieldColors.SuccessGreenText
+                    false -> ShieldColors.ErrorRed
+                    null -> ShieldColors.TextNotes
+                }
+                Text(
+                    text = statusText,
+                    color = sColor,
+                    fontSize = 11.2.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillActionButton(
+                    label = if (testing) "Testing..." else "Test",
+                    color = ShieldColors.TrackOff,
+                    enabled = !testing && uriText.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp),
+                    onClick = onTest
+                )
+                PillActionButton(
+                    label = "Save",
+                    color = ShieldColors.Blurple,
+                    enabled = !testing,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp),
+                    onClick = onSave
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallChipButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(ShieldColors.SurfaceCard)
+            .border(1.dp, ShieldColors.SurfaceBorder, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = ShieldColors.TextSecondary,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold
         )
     }
@@ -234,7 +482,7 @@ fun PrivacyModalOverlay(
                     withStyle(SpanStyle(color = ShieldColors.TextSecondary, fontWeight = FontWeight.SemiBold)) {
                         append("Local zero-server filtering. ")
                     }
-                    append("Discord Shield uses Android's local VpnService solely to pass packets through the on-device ByeDPI engine and encrypted DoH DNS without any external VPN server.")
+                    append("Discord Shield uses Android's local VpnService solely to pass packets through the on-device ByeDPI engine and encrypted DoH DNS without any external VPN server, unless you configure your own Custom Proxy / V2Ray URI.")
                 },
                 color = ShieldColors.TextMuted,
                 fontSize = 11.8.sp,

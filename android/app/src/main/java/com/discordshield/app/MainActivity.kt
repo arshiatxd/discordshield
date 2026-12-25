@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import com.discordshield.app.data.PreferencesStore
 import com.discordshield.app.engine.UpdateInfo
 import com.discordshield.app.engine.UpdateService
+import com.discordshield.app.engine.XrayRunner
 import com.discordshield.app.model.ConnectionPhase
 import com.discordshield.app.service.DiscordShieldVpnService
 import com.discordshield.app.ui.MainScreen
@@ -46,7 +47,13 @@ class MainActivity : ComponentActivity() {
     private var updateStatusText by mutableStateOf("")
     private var updatePrimaryLabel by mutableStateOf("Update")
     private var copiedNotice by mutableStateOf(false)
+    private var customProxyEnabled by mutableStateOf(false)
+    private var customProxyUri by mutableStateOf("")
+    private var customProxyTesting by mutableStateOf(false)
+    private var customProxyStatus by mutableStateOf("")
+    private var customProxyStatusOk by mutableStateOf<Boolean?>(null)
     private var downloadJob: Job? = null
+    private var testJob: Job? = null
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -70,7 +77,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         prefs = PreferencesStore(this)
-        DiscordShieldVpnService.updateRegionSelection(prefs.selectedRegionCode)
+        customProxyEnabled = prefs.customProxyEnabled
+        customProxyUri = prefs.customProxyUri
+        DiscordShieldVpnService.updateRegionSelection(
+            prefs.selectedRegionCode,
+            customProxyActive = customProxyEnabled && customProxyUri.isNotBlank()
+        )
         DiscordShieldVpnService.updateSplitTunnel(prefs.splitTunnelEnabled)
 
         UpdateService.cleanupStaleDownloads(this, minAgeMs = 60_000L)
@@ -95,6 +107,11 @@ class MainActivity : ComponentActivity() {
                 updateStatusText = updateStatusText,
                 updatePrimaryLabel = updatePrimaryLabel,
                 copiedNotice = copiedNotice,
+                customProxyEnabled = customProxyEnabled,
+                customProxyUri = customProxyUri,
+                customProxyTesting = customProxyTesting,
+                customProxyStatus = customProxyStatus,
+                customProxyStatusOk = customProxyStatusOk,
                 onConnectClick = {
                     val phase = uiState.phase
                     if (phase == ConnectionPhase.CONNECTED) {
@@ -108,11 +125,65 @@ class MainActivity : ComponentActivity() {
                 },
                 onRegionSelected = { region ->
                     prefs.selectedRegionCode = region.code
-                    DiscordShieldVpnService.updateRegionSelection(region.code)
+                    DiscordShieldVpnService.updateRegionSelection(
+                        region.code,
+                        customProxyActive = prefs.customProxyEnabled && prefs.customProxyUri.isNotBlank()
+                    )
                 },
                 onSplitTunnelChanged = { enabled ->
                     prefs.splitTunnelEnabled = enabled
                     DiscordShieldVpnService.updateSplitTunnel(enabled)
+                },
+                onCustomProxyEnabledChange = { customProxyEnabled = it },
+                onCustomProxyUriChange = {
+                    customProxyUri = it
+                    customProxyStatus = ""
+                    customProxyStatusOk = null
+                },
+                onCustomProxyPaste = {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+                    if (!clip.isNullOrEmpty()) {
+                        customProxyUri = clip
+                        customProxyStatus = ""
+                        customProxyStatusOk = null
+                    }
+                },
+                onCustomProxyClear = {
+                    customProxyUri = ""
+                    customProxyStatus = ""
+                    customProxyStatusOk = null
+                },
+                onCustomProxyTest = {
+                    if (!customProxyTesting) {
+                        testJob?.cancel()
+                        customProxyTesting = true
+                        customProxyStatus = "Testing connection to Discord Gateway..."
+                        customProxyStatusOk = null
+                        testJob = lifecycleScope.launch {
+                            val (ok, msg) = XrayRunner.testCustomProxy(this@MainActivity, customProxyUri)
+                            customProxyTesting = false
+                            customProxyStatus = msg
+                            customProxyStatusOk = ok
+                        }
+                    }
+                },
+                onCustomProxySave = {
+                    val cleaned = customProxyUri.trim()
+                    customProxyUri = cleaned
+                    prefs.customProxyUri = cleaned
+                    prefs.customProxyEnabled = customProxyEnabled && cleaned.isNotEmpty()
+                    customProxyEnabled = prefs.customProxyEnabled
+                    DiscordShieldVpnService.updateRegionSelection(
+                        prefs.selectedRegionCode,
+                        customProxyActive = prefs.customProxyEnabled
+                    )
+                },
+                onCustomProxyOpened = {
+                    customProxyEnabled = prefs.customProxyEnabled
+                    customProxyUri = prefs.customProxyUri
+                    customProxyStatus = ""
+                    customProxyStatusOk = null
                 },
                 onCopyDiagnostics = {
                     val report = DiscordShieldVpnService.buildCurrentDiagnostics(BuildConfig.VERSION_NAME)

@@ -41,16 +41,43 @@ namespace DiscordTunnel.Services
                 Code = "IR",
                 Name = "Iran",
                 ShortName = "Iran",
-                Description = "Zapret L7 + Encrypted DoH + Voice Shield",
+                Description = "Home & Cellular Zapret + DoH + Voice",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular BadSum + Split",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -d 1+s -s 2+s -M h,d -A torst,ssl_err -r 1+s -f -1+s -t 3 -Q rand -n www.aparat.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular TS Disorder",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.aparat.com",
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.aparat.com"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -s 1:2:8+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Multi-ISP (Zapret Fake+Split)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 2 -L 1 -r 1+s -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
                     },
                     new()
                     {
@@ -58,15 +85,16 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,fakedsplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,fakedsplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -f -1+s -t 5 -Q rand -n www.arvancloud.ir -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 2 -L 1 -r 1+s -s 1+s -f -1+s -t 5 -Q rand -n www.arvancloud.ir -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -o 1 -M h,d"
                     },
                     new()
                     {
                         Label = "MCI / Irancell / Rightel",
+                        CellularFriendly = true,
                         EngineArguments = BuildWinws(
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=568 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=568 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1:6:4+s -M h,d -A torst,ssl_err -r 1+s -f -1+s -t 4 -Q rand -n www.aparat.com -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:6:4+s -M h,d -A torst,ssl_err -r 1+s -f -1+s -t 3 -Q rand -n www.aparat.com -M h,d -A torst,ssl_err -r 1+s -d 1+s -s 3+s -o 1 -M h,d"
                     },
                     new()
                     {
@@ -74,27 +102,20 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.aparat.com",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.aparat.com"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -f -1+s -t 6 -Q rand -n www.snapp.ir -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -f -1+s -t 8 -Q rand -n www.aparat.com -M h,d"
-                    },
-                    new()
-                    {
-                        Label = "Aggressive Auto-TTL",
-                        EngineArguments = BuildWinws(
-                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=10 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
-                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=10 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -s 1+s -d 3+s -r 1+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d"
+                        ProxyArguments = "-K t,h -T 2 -L 1 -r 1+s -f -1+s -t 6 -Q rand -n www.snapp.ir -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1:4:8+s -f -1+s -t 8 -Q rand -n www.aparat.com -M h,d"
                     },
                     new()
                     {
                         Label = "Proxy Split (No Driver)",
+                        CellularFriendly = true,
                         EngineArguments = string.Empty,
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
                     },
                     new()
                     {
                         Label = "Forward Fake SNI (No Driver)",
                         EngineArguments = string.Empty,
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 2 -L 1 -r 1+s -s 1+s -f -1+s -t 8 -Q rand -n www.google.com -A t,s -r 1+s -s 1+s -f -1+s -t 10 -Q rand -n cdn.jsdelivr.net -M h,d"
+                        ProxyArguments = "-K t,h -T 2 -L 1 -r 1+s -s 1+s -f -1+s -t 3 -Q rand -n www.google.com -A t,s -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n cdn.jsdelivr.net -M h,d"
                     }
                 }
             },
@@ -103,16 +124,34 @@ namespace DiscordTunnel.Services
                 Code = "TR",
                 Name = "Turkey",
                 ShortName = "Turkey",
-                Description = "BTK SNI Split + Encrypted DoH Gate",
+                Description = "BTK Home & Cellular SNI Split + DoH",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular BadSum + HostFakeSplit",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-repeats=6 --dpi-desync-fooling=badsum",
+                            "--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-repeats=6 --dpi-desync-fooling=badsum"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -d 1+s -f -1+s -t 3 -Q rand -n www.google.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Primary (Auto-TTL + Split)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -s 1+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
@@ -120,13 +159,14 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
                         Label = "Proxy Only (Anti-Cheat Safe)",
+                        CellularFriendly = true,
                         EngineArguments = string.Empty,
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -d 3+s -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
                     }
                 }
             },
@@ -135,16 +175,34 @@ namespace DiscordTunnel.Services
                 Code = "RU",
                 Name = "Russia",
                 ShortName = "Russia",
-                Description = "TSPU Multi-Disorder & Voice Shield",
+                Description = "TSPU Home & Cellular Multi-Disorder",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -f -1+s -t 3 -Q rand -n www.google.com -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular TS Disorder",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=ts --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=ts --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "TSPU SeqOvl + Fake",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-split-seqovl=681 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=11 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -f -1+s -t 5 -Q rand -n www.google.com -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -f -1+s -t 5 -Q rand -n www.google.com -M h,d"
                     },
                     new()
                     {
@@ -152,15 +210,16 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=11 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=11 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
-                        Label = "TSPU HostFakeSplit",
+                        Label = "TSPU HostFakeSplit (BadSum)",
+                        CellularFriendly = true,
                         EngineArguments = BuildWinws(
-                            "--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig",
-                            "--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                            "--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-repeats=6 --dpi-desync-fooling=badsum",
+                            "--dpi-desync=fake,hostfakesplit --dpi-desync-hostfakesplit-mod=host=www.google.com --dpi-desync-repeats=6 --dpi-desync-fooling=badsum"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     }
                 }
             },
@@ -169,16 +228,34 @@ namespace DiscordTunnel.Services
                 Code = "AE",
                 Name = "UAE / Middle East",
                 ShortName = "UAE / Middle East",
-                Description = "VoIP & WebRTC Desync Shield",
+                Description = "Home & Cellular VoIP Desync Shield",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular BadSum + Fake",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -f -1+s -t 3 -Q rand -n www.cloudflare.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Primary (Voice + Media)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
@@ -186,7 +263,7 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=10 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.cloudflare.com",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=10 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.cloudflare.com"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n www.cloudflare.com -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -f -1+s -t 6 -Q rand -n www.cloudflare.com -M h,d -A torst,ssl_err -o 1 -M h,d"
                     }
                 }
             },
@@ -195,16 +272,34 @@ namespace DiscordTunnel.Services
                 Code = "EG",
                 Name = "Egypt",
                 ShortName = "Egypt",
-                Description = "Sandvine SNI Split & VoIP Shield",
+                Description = "Sandvine Home & Cellular Split + VoIP",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular TS Disorder",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -d 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Primary (SeqOvl + BadSeq)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-split-seqovl=568 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
@@ -212,7 +307,7 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=8 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=8 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     }
                 }
             },
@@ -221,24 +316,43 @@ namespace DiscordTunnel.Services
                 Code = "PK",
                 Name = "Pakistan",
                 ShortName = "Pakistan",
-                Description = "WMS DPI Desync & DoH Gate",
+                Description = "WMS Home & Cellular Desync + DoH",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular BadSum + Fake",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:6:4+s -f -1+s -t 3 -Q rand -n speed.cloudflare.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Primary (Auto-TTL + Disorder)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -f -1+s -t 6 -Q rand -n speed.cloudflare.com -M h,d"
                     },
                     new()
                     {
                         Label = "SeqOvl Split",
+                        CellularFriendly = true,
                         EngineArguments = BuildWinws(
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-split-seqovl=568 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-split-seqovl=568 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1:6:4+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:6:4+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     }
                 }
             },
@@ -247,16 +361,34 @@ namespace DiscordTunnel.Services
                 Code = "BY",
                 Name = "Belarus",
                 ShortName = "Belarus",
-                Description = "OAC Gateway Desync & Voice Shield",
+                Description = "OAC Home & Cellular Gateway Desync",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular TS Disorder",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
+                            "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=ts --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -d 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Primary (Fake + MultiDisorder)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=8 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
@@ -264,7 +396,7 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-split-seqovl=681 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=8 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:4:8+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     }
                 }
             },
@@ -273,16 +405,34 @@ namespace DiscordTunnel.Services
                 Code = "GL",
                 Name = "Global",
                 ShortName = "Global",
-                Description = "Deep Packet Splitting Tunnel",
+                Description = "Home & Cellular Packet Splitting",
                 Strategies = new List<BypassStrategy>
                 {
+                    new()
+                    {
+                        Label = "Cellular Micro-Split (No Fake)",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2",
+                            "--dpi-desync=multisplit --dpi-desync-split-pos=1,sniext+1,midsld --dpi-desync-split-seqovl=2"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1:2:8+s -M h,d -A torst,ssl_err -r 1+s -q 1 -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
+                    new()
+                    {
+                        Label = "Cellular BadSum + Fake",
+                        CellularFriendly = true,
+                        EngineArguments = BuildWinws(
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
+                            "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badsum --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -d 1+s -f -1+s -t 3 -Q rand -n www.cloudflare.com -M h,d -A torst,ssl_err -r 1+s -o 1 -M h,d"
+                    },
                     new()
                     {
                         Label = "Primary (Zapret Split)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     },
                     new()
                     {
@@ -290,11 +440,19 @@ namespace DiscordTunnel.Services
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multidisorder --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
-                        ProxyArguments = "-I 0.0.0.0 -K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
+                        ProxyArguments = "-K t,h -T 1 -L 1 -r 1+s -s 1+s -d 3+s -M h,d -A torst,ssl_err -o 1 -M h,d"
                     }
                 }
             }
         };
+
+        public static IReadOnlyList<BypassStrategy> GetOrderedStrategies(RegionOption region, bool preferCellular)
+        {
+            if (!preferCellular) return region.Strategies;
+            return region.Strategies.Where(s => s.CellularFriendly)
+                .Concat(region.Strategies.Where(s => !s.CellularFriendly))
+                .ToList();
+        }
 
         public static RegionOption? Find(string code) => All.FirstOrDefault(r => r.Code == code);
 

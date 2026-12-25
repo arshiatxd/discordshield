@@ -61,6 +61,7 @@ import com.discordshield.app.engine.UpdateInfo
 import com.discordshield.app.model.ConnectionPhase
 import com.discordshield.app.model.RegionOption
 import com.discordshield.app.model.TunnelUiState
+import com.discordshield.app.ui.components.CustomProxyModalOverlay
 import com.discordshield.app.ui.components.MenuOverlay
 import com.discordshield.app.ui.components.PadlockGraphic
 import com.discordshield.app.ui.components.PrivacyModalOverlay
@@ -78,10 +79,22 @@ fun MainScreen(
     updateStatusText: String,
     updatePrimaryLabel: String,
     copiedNotice: Boolean,
+    customProxyEnabled: Boolean,
+    customProxyUri: String,
+    customProxyTesting: Boolean,
+    customProxyStatus: String,
+    customProxyStatusOk: Boolean?,
     onConnectClick: () -> Unit,
     onCancelClick: () -> Unit,
     onRegionSelected: (RegionOption) -> Unit,
     onSplitTunnelChanged: (Boolean) -> Unit,
+    onCustomProxyEnabledChange: (Boolean) -> Unit,
+    onCustomProxyUriChange: (String) -> Unit,
+    onCustomProxyPaste: () -> Unit,
+    onCustomProxyClear: () -> Unit,
+    onCustomProxyTest: () -> Unit,
+    onCustomProxySave: () -> Unit,
+    onCustomProxyOpened: () -> Unit,
     onCopyDiagnostics: () -> Unit,
     onOpenGitHub: () -> Unit,
     onUpdateLater: () -> Unit,
@@ -95,6 +108,7 @@ fun MainScreen(
     var showRegionDropdown by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
+    var showCustomProxy by remember { mutableStateOf(false) }
     var showGitHubLabel by remember { mutableStateOf(false) }
 
     val purpleAlpha by animateFloatAsState(
@@ -506,6 +520,11 @@ fun MainScreen(
 
         if (showMenu) {
             MenuOverlay(
+                onOpenCustomProxy = {
+                    showMenu = false
+                    onCustomProxyOpened()
+                    showCustomProxy = true
+                },
                 onCopyDiagnostics = {
                     showMenu = false
                     onCopyDiagnostics()
@@ -515,6 +534,26 @@ fun MainScreen(
                     showPrivacy = true
                 },
                 onDismiss = { showMenu = false }
+            )
+        }
+
+        if (showCustomProxy) {
+            CustomProxyModalOverlay(
+                enabled = customProxyEnabled,
+                uriText = customProxyUri,
+                testing = customProxyTesting,
+                statusText = customProxyStatus,
+                statusSuccess = customProxyStatusOk,
+                onEnabledChange = onCustomProxyEnabledChange,
+                onUriChange = onCustomProxyUriChange,
+                onPaste = onCustomProxyPaste,
+                onClear = onCustomProxyClear,
+                onTest = onCustomProxyTest,
+                onSave = {
+                    onCustomProxySave()
+                    showCustomProxy = false
+                },
+                onClose = { showCustomProxy = false }
             )
         }
 

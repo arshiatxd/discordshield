@@ -81,6 +81,7 @@ internal static class Program
         KillProcess("winws");
         KillProcess("DiscordShieldEngine");
         KillProcess("ciadpi");
+        KillProcess("xray");
         KillProcess("goodbyedpi");
         StopService("WinDivert");
         DisableBrowserProxy();

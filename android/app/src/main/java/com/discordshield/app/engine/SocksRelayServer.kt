@@ -1,9 +1,10 @@
 package com.discordshield.app.engine
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.DataInputStream
@@ -16,9 +17,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.util.Locale
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -27,20 +30,51 @@ class SocksRelayServer(
     val listenPort: Int = 1080,
     quicDecoy: ByteArray,
     stunDecoy: ByteArray,
-    dtlsDecoy: ByteArray
+    dtlsDecoy: ByteArray,
+    private val socketProtector: ((Socket) -> Unit)? = null,
+    private val datagramProtector: ((DatagramSocket) -> Unit)? = null
 ) {
+    enum class UpstreamMode {
+        BYEDPI,
+        SOCKS5,
+        HTTP
+    }
+
+    data class UpstreamConfig(
+        val mode: UpstreamMode = UpstreamMode.BYEDPI,
+        val host: String = "127.0.0.1",
+        val port: Int = 0,
+        val username: String? = null,
+        val password: String? = null,
+        val routeAllThroughUpstream: Boolean = false
+    )
+
     private val running = AtomicBoolean(false)
-    private val backendPort = AtomicInteger(0)
+    private val upstreamRef = AtomicReference(UpstreamConfig())
     private val totalConnections = AtomicLong(0L)
     private val proxiedConnections = AtomicLong(0L)
     private val directConnections = AtomicLong(0L)
     private var serverSocket: ServerSocket? = null
+    private var dispatcher: ExecutorCoroutineDispatcher? = null
     private var scope: CoroutineScope? = null
     private var acceptJob: Job? = null
     private var udpRelay: UdpVoiceRelay? = null
 
-    fun setBackendPort(port: Int) = backendPort.set(port)
-    fun getBackendPort(): Int = backendPort.get()
+    fun setBackendPort(port: Int) {
+        upstreamRef.set(UpstreamConfig(UpstreamMode.BYEDPI, "127.0.0.1", port, routeAllThroughUpstream = false))
+    }
+
+    fun getBackendPort(): Int {
+        val cfg = upstreamRef.get()
+        return if (cfg.mode == UpstreamMode.BYEDPI) cfg.port else 0
+    }
+
+    fun setUpstream(config: UpstreamConfig) {
+        upstreamRef.set(config)
+    }
+
+    fun getUpstream(): UpstreamConfig = upstreamRef.get()
+
     fun connectionCount(): Long = totalConnections.get()
     fun proxiedCount(): Long = proxiedConnections.get()
     fun directCount(): Long = directConnections.get()
@@ -53,15 +87,22 @@ class SocksRelayServer(
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        val newScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val pool = Executors.newCachedThreadPool { r ->
+            Thread(r, "ShieldRelay").apply { isDaemon = true }
+        }
+        val execDispatcher = pool.asCoroutineDispatcher()
+        dispatcher = execDispatcher
+        val newScope = CoroutineScope(SupervisorJob() + execDispatcher)
         scope = newScope
+
         udpRelay = UdpVoiceRelay(
             dnsService = dnsService,
             scope = newScope,
-            backendPortProvider = { backendPort.get() },
+            backendPortProvider = { getBackendPort() },
             quicDecoy = decoyQuic,
             stunDecoy = decoyStun,
-            dtlsDecoy = decoyDtls
+            dtlsDecoy = decoyDtls,
+            skipQuicDropProvider = { upstreamRef.get().mode != UpstreamMode.BYEDPI }
         ).also { it.resetCounters() }
 
         val listener = ServerSocket()
@@ -92,6 +133,11 @@ class SocksRelayServer(
         acceptJob = null
         scope?.cancel()
         scope = null
+        try {
+            dispatcher?.close()
+        } catch (_: Exception) {
+        }
+        dispatcher = null
     }
 
     private suspend fun handleClient(client: Socket) {
@@ -169,15 +215,31 @@ class SocksRelayServer(
         rawAddr: ByteArray,
         port: Int
     ) {
-        val bp = backendPort.get()
+        val cfg = upstreamRef.get()
+        val bp = if (cfg.mode == UpstreamMode.BYEDPI) cfg.port else 0
 
         if (atyp == 0x03) {
             val host = domain ?: return
-            if (shouldUseByeDpi(host, null)) {
-                if (bp <= 0) {
+            val useUpstream = cfg.routeAllThroughUpstream || shouldUseByeDpi(host, null)
+            if (useUpstream) {
+                if (cfg.port <= 0) {
                     writeSocksReply(clientOut, 0x01)
                     return
                 }
+                if (cfg.mode == UpstreamMode.SOCKS5 || cfg.mode == UpstreamMode.HTTP) {
+                    val upstream = connectCustomUpstreamDomain(cfg, host, port)
+                    if (upstream != null) {
+                        proxiedConnections.incrementAndGet()
+                        upstream.use {
+                            writeSocksReply(clientOut, 0x00)
+                            relayBidirectional(client, clientIn, clientOut, it)
+                        }
+                        return
+                    }
+                    writeSocksReply(clientOut, 0x05)
+                    return
+                }
+
                 val candidates = dnsService.resolveIPv4Candidates(host, bp).take(3)
                 val attempts = mutableListOf<Pair<Inet4Address?, ByteArray>>()
                 for (ip in candidates) {
@@ -186,7 +248,7 @@ class SocksRelayServer(
                 attempts.add(null to buildDomainRequest(host, port))
 
                 for ((ip, request) in attempts) {
-                    val upstream = connectBackend(bp, request)
+                    val upstream = connectSocks5Backend(cfg.host, cfg.port, null, null, request, protect = false)
                     if (upstream != null) {
                         proxiedConnections.incrementAndGet()
                         upstream.use {
@@ -247,34 +309,50 @@ class SocksRelayServer(
             return
         }
 
+        if (cfg.routeAllThroughUpstream && cfg.port > 0 && cfg.mode != UpstreamMode.BYEDPI) {
+            val hostStr = ip.hostAddress ?: return
+            val upstream = connectCustomUpstreamIp(cfg, atyp, rawAddr, hostStr, port)
+            if (upstream != null) {
+                proxiedConnections.incrementAndGet()
+                upstream.use {
+                    writeSocksReply(clientOut, 0x00)
+                    relayBidirectional(client, clientIn, clientOut, it)
+                }
+                return
+            }
+            writeSocksReply(clientOut, 0x05)
+            return
+        }
+
         if (port == 443 || port == 80) {
             writeSocksReply(clientOut, 0x00)
-            val firstBuf = ByteArray(4096)
-            val firstLen = try {
-                client.soTimeout = 3000
-                val n = clientIn.read(firstBuf)
-                client.soTimeout = 0
-                n
-            } catch (_: Exception) {
-                -1
-            }
-            if (firstLen <= 0) return
+            val firstPacket = readInitialPeek(client, clientIn, port == 443)
+            if (firstPacket == null || firstPacket.isEmpty()) return
 
             val sniffedHost = if (port == 443) {
-                extractTlsSni(firstBuf, firstLen)
+                extractTlsSni(firstPacket, firstPacket.size)
             } else {
-                extractHttpHost(firstBuf, firstLen)
+                extractHttpHost(firstPacket, firstPacket.size)
             }
-            val useByeDpi = shouldUseByeDpi(sniffedHost, ip)
+            val useUpstream = cfg.routeAllThroughUpstream || shouldUseByeDpi(sniffedHost, ip)
 
-            val upstream: Socket? = if (useByeDpi && bp > 0) {
-                var dialed = connectBackend(bp, buildIpRequest(atyp, rawAddr, port))
-                if (dialed == null && sniffedHost != null) {
-                    val candidates = dnsService.resolveIPv4Candidates(sniffedHost, bp).take(3)
-                    for (cand in candidates) {
-                        dialed = connectBackend(bp, buildIpRequest(0x01, cand.address, port))
-                        if (dialed != null) break
-                        dnsService.reportIpFailure(sniffedHost, cand)
+            val upstream: Socket? = if (useUpstream && cfg.port > 0) {
+                val dialed = if (cfg.mode == UpstreamMode.BYEDPI) {
+                    var s = connectSocks5Backend(cfg.host, cfg.port, null, null, buildIpRequest(atyp, rawAddr, port), protect = false)
+                    if (s == null && sniffedHost != null) {
+                        val candidates = dnsService.resolveIPv4Candidates(sniffedHost, bp).take(3)
+                        for (cand in candidates) {
+                            s = connectSocks5Backend(cfg.host, cfg.port, null, null, buildIpRequest(0x01, cand.address, port), protect = false)
+                            if (s != null) break
+                            dnsService.reportIpFailure(sniffedHost, cand)
+                        }
+                    }
+                    s
+                } else {
+                    if (sniffedHost != null) {
+                        connectCustomUpstreamDomain(cfg, sniffedHost, port)
+                    } else {
+                        connectCustomUpstreamIp(cfg, atyp, rawAddr, ip.hostAddress ?: "", port)
                     }
                 }
                 if (dialed != null) proxiedConnections.incrementAndGet()
@@ -288,22 +366,66 @@ class SocksRelayServer(
             if (upstream == null) return
             upstream.use {
                 val upOut = it.getOutputStream()
-                upOut.write(firstBuf, 0, firstLen)
+                upOut.write(firstPacket)
                 upOut.flush()
                 relayBidirectional(client, clientIn, clientOut, it)
             }
             return
         }
 
-        val upstream = connectDirect(ip, port)
+        val upstream = if (cfg.routeAllThroughUpstream && cfg.port > 0) {
+            if (cfg.mode == UpstreamMode.BYEDPI) {
+                connectSocks5Backend(cfg.host, cfg.port, null, null, buildIpRequest(atyp, rawAddr, port), protect = false)
+            } else {
+                connectCustomUpstreamIp(cfg, atyp, rawAddr, ip.hostAddress ?: "", port)
+            }?.also { proxiedConnections.incrementAndGet() }
+        } else {
+            connectDirect(ip, port)?.also { directConnections.incrementAndGet() }
+        }
+
         if (upstream == null) {
             writeSocksReply(clientOut, 0x05)
             return
         }
-        directConnections.incrementAndGet()
         upstream.use {
             writeSocksReply(clientOut, 0x00)
             relayBidirectional(client, clientIn, clientOut, it)
+        }
+    }
+
+    private fun readInitialPeek(client: Socket, clientIn: InputStream, isTls: Boolean): ByteArray? {
+        return try {
+            val maxBytes = 8192
+            val buf = ByteArray(maxBytes)
+            val deadline = System.currentTimeMillis() + 1500L
+            client.soTimeout = 1500
+            var total = clientIn.read(buf, 0, maxBytes)
+            if (total <= 0) return null
+
+            if (isTls && (buf[0].toInt() and 0xFF) == 0x16) {
+                while (total < 5 && System.currentTimeMillis() < deadline) {
+                    val remaining = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(100)
+                    client.soTimeout = remaining
+                    val n = clientIn.read(buf, total, 5 - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                if (total >= 5) {
+                    val recordLen = readU16(buf, 3)
+                    val target = (5 + recordLen).coerceAtMost(maxBytes)
+                    while (total < target && System.currentTimeMillis() < deadline) {
+                        val remaining = (deadline - System.currentTimeMillis()).toInt().coerceAtLeast(100)
+                        client.soTimeout = remaining
+                        val n = clientIn.read(buf, total, target - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                }
+            }
+            client.soTimeout = 0
+            buf.copyOf(total)
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -314,6 +436,7 @@ class SocksRelayServer(
         }
         val localUdp = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
         val upstreamUdp = DatagramSocket()
+        datagramProtector?.invoke(upstreamUdp)
         val bindPort = localUdp.localPort
 
         val reply = byteArrayOf(
@@ -329,25 +452,40 @@ class SocksRelayServer(
         val localScope = scope ?: return
         val active = AtomicBoolean(true)
 
-        val upstreamReader = localScope.launch(Dispatchers.IO) {
+        val cfg = upstreamRef.get()
+        var socksUdpCtrl: Socket? = null
+        var socksUdpEndpoint: InetSocketAddress? = null
+        if (cfg.mode == UpstreamMode.SOCKS5 && cfg.port > 0) {
+            val res = openUpstreamSocksUdpAssociate(cfg)
+            if (res != null) {
+                socksUdpCtrl = res.first
+                socksUdpEndpoint = res.second
+            }
+        }
+
+        val upstreamReader = localScope.launch {
             val buf = ByteArray(4096)
             while (active.get()) {
                 try {
                     val pkt = DatagramPacket(buf, buf.size)
                     upstreamUdp.receive(pkt)
                     val target = lastClient.get() ?: continue
-                    val header = UdpVoiceRelay.buildSocks5UdpHeader(pkt.address, pkt.port)
-                    val framed = ByteArray(header.size + pkt.length)
-                    System.arraycopy(header, 0, framed, 0, header.size)
-                    System.arraycopy(buf, 0, framed, header.size, pkt.length)
-                    localUdp.send(DatagramPacket(framed, framed.size, target))
+                    if (socksUdpEndpoint != null && pkt.socketAddress == socksUdpEndpoint) {
+                        localUdp.send(DatagramPacket(buf, pkt.length, target))
+                    } else {
+                        val header = UdpVoiceRelay.buildSocks5UdpHeader(pkt.address, pkt.port)
+                        val framed = ByteArray(header.size + pkt.length)
+                        System.arraycopy(header, 0, framed, 0, header.size)
+                        System.arraycopy(buf, 0, framed, header.size, pkt.length)
+                        localUdp.send(DatagramPacket(framed, framed.size, target))
+                    }
                 } catch (_: Exception) {
                     if (!active.get()) break
                 }
             }
         }
 
-        val clientReader = localScope.launch(Dispatchers.IO) {
+        val clientReader = localScope.launch {
             val buf = ByteArray(4096)
             while (active.get()) {
                 try {
@@ -355,7 +493,11 @@ class SocksRelayServer(
                     localUdp.receive(pkt)
                     val ep = InetSocketAddress(pkt.address, pkt.port)
                     lastClient.set(ep)
-                    relay.handleClientDatagram(localUdp, upstreamUdp, buf, pkt.length, ep)
+                    if (socksUdpEndpoint != null) {
+                        upstreamUdp.send(DatagramPacket(buf, pkt.length, socksUdpEndpoint))
+                    } else {
+                        relay.handleClientDatagram(localUdp, upstreamUdp, buf, pkt.length, ep)
+                    }
                 } catch (_: Exception) {
                     if (!active.get()) break
                 }
@@ -370,6 +512,7 @@ class SocksRelayServer(
         } catch (_: Exception) {
         } finally {
             active.set(false)
+            try { socksUdpCtrl?.close() } catch (_: Exception) {}
             try { localUdp.close() } catch (_: Exception) {}
             try { upstreamUdp.close() } catch (_: Exception) {}
             upstreamReader.cancel()
@@ -377,11 +520,127 @@ class SocksRelayServer(
         }
     }
 
+    private fun openUpstreamSocksUdpAssociate(cfg: UpstreamConfig): Pair<Socket, InetSocketAddress>? {
+        val isLoopback = cfg.host == "127.0.0.1" || cfg.host == "localhost" || cfg.host == "::1"
+        val req = byteArrayOf(0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0)
+        val socket = Socket()
+        return try {
+            socket.tcpNoDelay = true
+            if (!isLoopback) socketProtector?.invoke(socket)
+            socket.connect(InetSocketAddress(cfg.host, cfg.port), 2500)
+            socket.soTimeout = 3000
+            val out = socket.getOutputStream()
+            val input = DataInputStream(socket.getInputStream())
+            if (!performSocks5Auth(input, out, cfg.username, cfg.password)) {
+                socket.close()
+                return null
+            }
+            out.write(req)
+            out.flush()
+            val rVer = input.readUnsignedByte()
+            val rRep = input.readUnsignedByte()
+            input.readUnsignedByte()
+            val rAtyp = input.readUnsignedByte()
+            if (rVer != 0x05 || rRep != 0x00) {
+                socket.close()
+                return null
+            }
+            val bindIp = when (rAtyp) {
+                0x01 -> {
+                    val b = ByteArray(4)
+                    input.readFully(b)
+                    InetAddress.getByAddress(b)
+                }
+                0x04 -> {
+                    val b = ByteArray(16)
+                    input.readFully(b)
+                    InetAddress.getByAddress(b)
+                }
+                0x03 -> {
+                    val len = input.readUnsignedByte()
+                    val b = ByteArray(len)
+                    input.readFully(b)
+                    InetAddress.getByName(String(b, Charsets.US_ASCII))
+                }
+                else -> {
+                    socket.close()
+                    return null
+                }
+            }
+            val bindPort = input.readUnsignedShort()
+            if (bindPort <= 0) {
+                socket.close()
+                return null
+            }
+            val resolvedIp = if (bindIp.isAnyLocalAddress) InetAddress.getByName(cfg.host) else bindIp
+            socket.soTimeout = 0
+            socket to InetSocketAddress(resolvedIp, bindPort)
+        } catch (_: Exception) {
+            try { socket.close() } catch (_: Exception) {}
+            null
+        }
+    }
+
+    private fun connectCustomUpstreamDomain(cfg: UpstreamConfig, host: String, port: Int): Socket? {
+        val isLoopback = cfg.host == "127.0.0.1" || cfg.host == "localhost" || cfg.host == "::1"
+        return when (cfg.mode) {
+            UpstreamMode.SOCKS5 -> connectSocks5Backend(
+                cfg.host,
+                cfg.port,
+                cfg.username,
+                cfg.password,
+                buildDomainRequest(host, port),
+                protect = !isLoopback
+            )
+            UpstreamMode.HTTP -> connectHttpProxy(
+                cfg.host,
+                cfg.port,
+                cfg.username,
+                cfg.password,
+                host,
+                port,
+                protect = !isLoopback
+            )
+            UpstreamMode.BYEDPI -> null
+        }
+    }
+
+    private fun connectCustomUpstreamIp(
+        cfg: UpstreamConfig,
+        atyp: Int,
+        rawAddr: ByteArray,
+        hostStr: String,
+        port: Int
+    ): Socket? {
+        val isLoopback = cfg.host == "127.0.0.1" || cfg.host == "localhost" || cfg.host == "::1"
+        return when (cfg.mode) {
+            UpstreamMode.SOCKS5 -> connectSocks5Backend(
+                cfg.host,
+                cfg.port,
+                cfg.username,
+                cfg.password,
+                buildIpRequest(atyp, rawAddr, port),
+                protect = !isLoopback
+            )
+            UpstreamMode.HTTP -> connectHttpProxy(
+                cfg.host,
+                cfg.port,
+                cfg.username,
+                cfg.password,
+                hostStr,
+                port,
+                protect = !isLoopback
+            )
+            UpstreamMode.BYEDPI -> null
+        }
+    }
+
     private fun connectDirect(ip: InetAddress, port: Int): Socket? {
         val socket = Socket()
         return try {
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(ip, port), 4000)
+            socketProtector?.invoke(socket)
+            socket.connect(InetSocketAddress(ip, port), 4500)
             socket
         } catch (_: Exception) {
             try { socket.close() } catch (_: Exception) {}
@@ -393,7 +652,8 @@ class SocksRelayServer(
         val socket = Socket()
         return try {
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(host, port), 4000)
+            socketProtector?.invoke(socket)
+            socket.connect(InetSocketAddress(host, port), 4500)
             socket
         } catch (_: Exception) {
             try { socket.close() } catch (_: Exception) {}
@@ -401,19 +661,23 @@ class SocksRelayServer(
         }
     }
 
-    private fun connectBackend(backendPort: Int, request: ByteArray): Socket? {
+    private fun connectSocks5Backend(
+        proxyHost: String,
+        proxyPort: Int,
+        username: String?,
+        password: String?,
+        request: ByteArray,
+        protect: Boolean
+    ): Socket? {
         val socket = Socket()
         return try {
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress("127.0.0.1", backendPort), 3500)
-            socket.soTimeout = 4500
+            if (protect) socketProtector?.invoke(socket)
+            socket.connect(InetSocketAddress(proxyHost, proxyPort), 4000)
+            socket.soTimeout = 5000
             val out = socket.getOutputStream()
             val input = DataInputStream(socket.getInputStream())
-            out.write(byteArrayOf(0x05, 0x01, 0x00))
-            out.flush()
-            val ver = input.readUnsignedByte()
-            val method = input.readUnsignedByte()
-            if (ver != 0x05 || method != 0x00) {
+            if (!performSocks5Auth(input, out, username, password)) {
                 socket.close()
                 return null
             }
@@ -446,6 +710,109 @@ class SocksRelayServer(
         }
     }
 
+    private fun performSocks5Auth(
+        input: DataInputStream,
+        out: OutputStream,
+        username: String?,
+        password: String?
+    ): Boolean {
+        val hasCreds = !username.isNullOrEmpty()
+        if (hasCreds) {
+            out.write(byteArrayOf(0x05, 0x02, 0x00, 0x02))
+        } else {
+            out.write(byteArrayOf(0x05, 0x01, 0x00))
+        }
+        out.flush()
+        val ver = input.readUnsignedByte()
+        val method = input.readUnsignedByte()
+        if (ver != 0x05) return false
+        if (method == 0x00) return true
+        if (method == 0x02 && hasCreds) {
+            val uBytes = username!!.toByteArray(StandardCharsets.UTF_8)
+            val pBytes = (password ?: "").toByteArray(StandardCharsets.UTF_8)
+            if (uBytes.size > 255 || pBytes.size > 255) return false
+            val authReq = ByteArray(3 + uBytes.size + pBytes.size)
+            authReq[0] = 0x01
+            authReq[1] = uBytes.size.toByte()
+            System.arraycopy(uBytes, 0, authReq, 2, uBytes.size)
+            authReq[2 + uBytes.size] = pBytes.size.toByte()
+            System.arraycopy(pBytes, 0, authReq, 3 + uBytes.size, pBytes.size)
+            out.write(authReq)
+            out.flush()
+            val aVer = input.readUnsignedByte()
+            val aStatus = input.readUnsignedByte()
+            return aVer == 0x01 && aStatus == 0x00
+        }
+        return false
+    }
+
+    private fun connectHttpProxy(
+        proxyHost: String,
+        proxyPort: Int,
+        username: String?,
+        password: String?,
+        dstHost: String,
+        dstPort: Int,
+        protect: Boolean
+    ): Socket? {
+        val socket = Socket()
+        return try {
+            socket.tcpNoDelay = true
+            if (protect) socketProtector?.invoke(socket)
+            socket.connect(InetSocketAddress(proxyHost, proxyPort), 4000)
+            socket.soTimeout = 5000
+            val authority = if (dstHost.contains(':') && !dstHost.startsWith('[')) {
+                "[$dstHost]:$dstPort"
+            } else {
+                "$dstHost:$dstPort"
+            }
+            val sb = StringBuilder()
+            sb.append("CONNECT ").append(authority).append(" HTTP/1.1\r\n")
+            sb.append("Host: ").append(authority).append("\r\n")
+            if (!username.isNullOrEmpty()) {
+                val raw = "$username:${password ?: ""}".toByteArray(StandardCharsets.UTF_8)
+                val b64 = Base64.getEncoder().encodeToString(raw)
+                sb.append("Proxy-Authorization: Basic ").append(b64).append("\r\n")
+            }
+            sb.append("\r\n")
+            val out = socket.getOutputStream()
+            out.write(sb.toString().toByteArray(StandardCharsets.US_ASCII))
+            out.flush()
+
+            val input = socket.getInputStream()
+            val buf = ByteArray(4096)
+            var total = 0
+            while (total < buf.size) {
+                val b = input.read()
+                if (b == -1) {
+                    socket.close()
+                    return null
+                }
+                buf[total++] = b.toByte()
+                if (total >= 4 &&
+                    buf[total - 4] == '\r'.code.toByte() &&
+                    buf[total - 3] == '\n'.code.toByte() &&
+                    buf[total - 2] == '\r'.code.toByte() &&
+                    buf[total - 1] == '\n'.code.toByte()
+                ) {
+                    break
+                }
+            }
+            val statusLine = String(buf, 0, total, StandardCharsets.US_ASCII).lineSequence().firstOrNull() ?: ""
+            val parts = statusLine.split(' ')
+            val code = parts.getOrNull(1)?.toIntOrNull() ?: 0
+            if (code !in 200..299) {
+                socket.close()
+                return null
+            }
+            socket.soTimeout = 0
+            socket
+        } catch (_: Exception) {
+            try { socket.close() } catch (_: Exception) {}
+            null
+        }
+    }
+
     private suspend fun relayBidirectional(
         client: Socket,
         clientIn: InputStream,
@@ -455,8 +822,8 @@ class SocksRelayServer(
         val s = scope ?: return
         val upIn = upstream.getInputStream()
         val upOut = upstream.getOutputStream()
-        val j1 = s.launch(Dispatchers.IO) { copyStream(clientIn, upOut, upstream) }
-        val j2 = s.launch(Dispatchers.IO) { copyStream(upIn, clientOut, client) }
+        val j1 = s.launch { copyStream(clientIn, upOut, upstream) }
+        val j2 = s.launch { copyStream(upIn, clientOut, client) }
         j1.join()
         j2.join()
     }
