@@ -1189,7 +1189,6 @@ namespace DiscordTunnel
             SystemUtilities.TerminateProcessByName("xray");
             SystemUtilities.TerminateProcessByName("winws");
             SystemUtilities.TerminateProcessByName("DiscordShieldEngine");
-            SystemUtilities.TerminateProcessByName("goodbyedpi");
             SystemUtilities.StopDriverService();
         }
 

@@ -41,7 +41,7 @@ namespace DiscordTunnel.Services
                 Code = "IR",
                 Name = "Iran",
                 ShortName = "Iran",
-                Description = "Home & Cellular Zapret + DoH + Voice",
+                Description = "Home & Cellular L7 Desync + DoH + Voice",
                 Strategies = new List<BypassStrategy>
                 {
                     new()
@@ -73,7 +73,7 @@ namespace DiscordTunnel.Services
                     },
                     new()
                     {
-                        Label = "Multi-ISP (Zapret Fake+Split)",
+                        Label = "Multi-ISP (Fake + Split)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-repeats=6 --dpi-desync-fooling=badseq,md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),
@@ -428,7 +428,7 @@ namespace DiscordTunnel.Services
                     },
                     new()
                     {
-                        Label = "Primary (Zapret Split)",
+                        Label = "Primary (Packet Split)",
                         EngineArguments = BuildWinws(
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin",
                             "--dpi-desync=fake,multisplit --dpi-desync-split-pos=1,midsld --dpi-desync-autottl=2 --dpi-desync-repeats=6 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=tls_clienthello_www_google_com.bin"),

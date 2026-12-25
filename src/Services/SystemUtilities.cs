@@ -150,7 +150,6 @@ namespace DiscordTunnel.Services
             TerminateProcessByName("xray");
             TerminateProcessByName("winws");
             TerminateProcessByName("DiscordShieldEngine");
-            TerminateProcessByName("goodbyedpi");
 
             try
             {
