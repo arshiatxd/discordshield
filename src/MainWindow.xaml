@@ -925,7 +925,7 @@
                                 </Grid>
                             </Border>
                             <TextBlock x:Name="CustomProxyPreview" Text="No custom proxy configured." Foreground="#80848E" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                            <TextBlock x:Name="CustomProxyStatus" Visibility="Collapsed" Foreground="#B5BAC1" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                            <TextBlock x:Name="CustomProxyStatus" Visibility="Collapsed" Foreground="#B5BAC1" FontSize="11" TextWrapping="Wrap" MaxHeight="72" Margin="0,0,0,10"/>
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>

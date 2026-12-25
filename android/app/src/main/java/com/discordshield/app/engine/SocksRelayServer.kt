@@ -54,6 +54,7 @@ class SocksRelayServer(
     private val totalConnections = AtomicLong(0L)
     private val proxiedConnections = AtomicLong(0L)
     private val directConnections = AtomicLong(0L)
+    private val failedConnections = AtomicLong(0L)
     private var serverSocket: ServerSocket? = null
     private var dispatcher: ExecutorCoroutineDispatcher? = null
     private var scope: CoroutineScope? = null
@@ -78,6 +79,7 @@ class SocksRelayServer(
     fun connectionCount(): Long = totalConnections.get()
     fun proxiedCount(): Long = proxiedConnections.get()
     fun directCount(): Long = directConnections.get()
+    fun failedCount(): Long = failedConnections.get()
     fun voiceStats(): UdpVoiceRelay.VoiceStats =
         udpRelay?.stats() ?: UdpVoiceRelay.VoiceStats(0, 0, 0, 0, 0)
 
@@ -236,6 +238,8 @@ class SocksRelayServer(
                         }
                         return
                     }
+                    failedConnections.incrementAndGet()
+                    DiagnosticTracker.recordRelayError("upstream ${cfg.mode} $host:$port failed")
                     writeSocksReply(clientOut, 0x05)
                     return
                 }
@@ -259,6 +263,8 @@ class SocksRelayServer(
                     }
                     if (ip != null) dnsService.reportIpFailure(host, ip)
                 }
+                failedConnections.incrementAndGet()
+                DiagnosticTracker.recordRelayError("backend $host:$port failed")
                 writeSocksReply(clientOut, 0x05)
                 return
             }
@@ -277,6 +283,8 @@ class SocksRelayServer(
                     }
                     dnsService.reportIpFailure(host, ip)
                 }
+                failedConnections.incrementAndGet()
+                DiagnosticTracker.recordRelayError("direct $host:$port failed")
                 writeSocksReply(clientOut, 0x05)
                 return
             }
@@ -290,6 +298,8 @@ class SocksRelayServer(
                 }
                 return
             }
+            failedConnections.incrementAndGet()
+            DiagnosticTracker.recordRelayError("direct-host $host:$port failed")
             writeSocksReply(clientOut, 0x05)
             return
         }

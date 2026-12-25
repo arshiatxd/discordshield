@@ -2,10 +2,14 @@ package com.discordshield.app.engine
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.Locale
+import java.util.zip.GZIPInputStream
 
 data class ImportedProxyEntry(
     val label: String,
@@ -42,6 +46,16 @@ object ProxyFileImporter {
     private val HTTP_URI_REGEX = Regex("(?i)\\bhttps?://[^\\s<>\"'`]+")
     private val BASE64_CHARS_REGEX = Regex("^[A-Za-z0-9+/=_-]+$")
 
+    fun inspectHeaderHex(bytes: ByteArray, maxBytes: Int = 8): String {
+        if (bytes.isEmpty()) return ""
+        val count = minOf(bytes.size, maxBytes)
+        val sb = StringBuilder(count * 2)
+        for (i in 0 until count) {
+            sb.append(String.format(Locale.US, "%02X", bytes[i].toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
     fun importBytes(bytes: ByteArray, fileName: String? = null): Result<ImportedProxyResult> {
         val sourceLabel = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: "Imported file"
         val ext = extractExtension(sourceLabel)
@@ -53,7 +67,15 @@ object ProxyFileImporter {
             return Result.failure(IllegalArgumentException("File is too large (max 2 MB)."))
         }
 
-        if (isLikelyBinary(bytes)) {
+        val effectiveBytes = if (isGzip(bytes)) {
+            decompressGzipLimited(bytes, MAX_FILE_BYTES).getOrElse {
+                return Result.failure(IllegalArgumentException(it.message ?: "Failed to decompress gzip file."))
+            }
+        } else {
+            bytes
+        }
+
+        if (isLikelyBinary(effectiveBytes)) {
             val msg = when {
                 ext in NPVT_EXTENSIONS -> NPVT_LOCKED_MESSAGE
                 ext in LOCKED_EXTENSIONS -> LOCKED_TUNNEL_MESSAGE
@@ -62,8 +84,8 @@ object ProxyFileImporter {
             return Result.failure(IllegalArgumentException(msg))
         }
 
-        val decoded = String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF").trim()
-        return parseTextInternal(decoded, sourceLabel, ext, allowBase64Decode = true)
+        val decoded = String(effectiveBytes, StandardCharsets.UTF_8).removePrefix("\uFEFF").trim()
+        return parseTextInternal(decoded, sourceLabel, ext, base64Depth = 2)
     }
 
     fun importText(rawText: String, sourceName: String = "Shared text"): Result<ImportedProxyResult> {
@@ -76,14 +98,14 @@ object ProxyFileImporter {
         if (bytesLen > MAX_FILE_BYTES) {
             return Result.failure(IllegalArgumentException("Text is too large (max 2 MB)."))
         }
-        return parseTextInternal(text, sourceLabel, extractExtension(sourceLabel), allowBase64Decode = true)
+        return parseTextInternal(text, sourceLabel, extractExtension(sourceLabel), base64Depth = 2)
     }
 
     private fun parseTextInternal(
         text: String,
         sourceLabel: String,
         ext: String,
-        allowBase64Decode: Boolean
+        base64Depth: Int
     ): Result<ImportedProxyResult> {
         if (text.isEmpty()) {
             return Result.failure(IllegalArgumentException("File is empty."))
@@ -101,6 +123,18 @@ object ProxyFileImporter {
             return Result.success(ImportedProxyResult(directUris, sourceLabel))
         }
 
+        if (text.contains("%3A%2F%2F", ignoreCase = true)) {
+            val urlDecoded = runCatching {
+                URLDecoder.decode(text.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+            }.getOrNull()?.trim()
+            if (!urlDecoded.isNullOrEmpty() && urlDecoded != text) {
+                val urlUris = extractUriEntries(urlDecoded)
+                if (urlUris.isNotEmpty()) {
+                    return Result.success(ImportedProxyResult(urlUris, sourceLabel))
+                }
+            }
+        }
+
         if (ext == ".yaml" || ext == ".yml" || text.contains(Regex("(?im)^\\s*proxies\\s*:"))) {
             val yamlEntries = parseClashYamlEntries(text)
             if (yamlEntries.isNotEmpty()) {
@@ -108,16 +142,21 @@ object ProxyFileImporter {
             }
         }
 
-        if (allowBase64Decode) {
+        if (base64Depth > 0) {
             val compact = text.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "")
             if (compact.length >= 16 && BASE64_CHARS_REGEX.matches(compact)) {
                 val decodedBytes = runCatching { decodeBase64Flexible(compact) }.getOrNull()
                 if (decodedBytes != null && decodedBytes.isNotEmpty()) {
-                    if (isLikelyBinary(decodedBytes)) {
+                    val unwrapped = if (isGzip(decodedBytes)) {
+                        decompressGzipLimited(decodedBytes, MAX_FILE_BYTES).getOrNull() ?: decodedBytes
+                    } else {
+                        decodedBytes
+                    }
+                    if (isLikelyBinary(unwrapped)) {
                         val headerAscii = String(
-                            decodedBytes,
+                            unwrapped,
                             0,
-                            minOf(8, decodedBytes.size),
+                            minOf(8, unwrapped.size),
                             StandardCharsets.ISO_8859_1
                         )
                         val msg = if (ext in NPVT_EXTENSIONS || headerAscii.startsWith("npvt", ignoreCase = true)) {
@@ -127,9 +166,9 @@ object ProxyFileImporter {
                         }
                         return Result.failure(IllegalArgumentException(msg))
                     }
-                    val decodedText = String(decodedBytes, StandardCharsets.UTF_8).removePrefix("\uFEFF").trim()
+                    val decodedText = String(unwrapped, StandardCharsets.UTF_8).removePrefix("\uFEFF").trim()
                     if (decodedText.isNotEmpty() && decodedText != text) {
-                        val nested = parseTextInternal(decodedText, sourceLabel, ext, allowBase64Decode = false)
+                        val nested = parseTextInternal(decodedText, sourceLabel, ext, base64Depth - 1)
                         if (nested.isSuccess) return nested
                     }
                 }
@@ -195,6 +234,25 @@ object ProxyFileImporter {
                     entries.add(ImportedProxyEntry(parsed.displayName, label, trimmed))
                     return entries
                 }
+            }
+        }
+
+        if (obj.has("servers")) {
+            val servers = obj.optJSONArray("servers")
+            if (servers != null && servers.length() > 0) {
+                for (i in 0 until servers.length()) {
+                    val srv = servers.optJSONObject(i) ?: continue
+                    val host = srv.optString("server").trim()
+                    val port = srv.optInt("server_port", 0)
+                    val method = srv.optString("method").trim()
+                    val password = srv.optString("password").trim()
+                    if (host.isEmpty() || port !in 1..65535 || method.isEmpty() || password.isEmpty()) continue
+                    val remarks = srv.optString("remarks").trim().ifEmpty { "$host:$port" }
+                    val creds = Base64.getUrlEncoder().withoutPadding()
+                        .encodeToString("$method:$password".toByteArray(StandardCharsets.UTF_8))
+                    addParsedEntry(entries, "ss://$creds@${formatHost(host)}:$port#${urlEncode(remarks)}")
+                }
+                if (entries.isNotEmpty()) return entries
             }
         }
 
@@ -715,6 +773,27 @@ object ProxyFileImporter {
     private fun addParsedEntry(target: MutableList<ImportedProxyEntry>, uriOrJson: String) {
         val parsed = ProxyUriParser.parse(uriOrJson).getOrNull() ?: return
         target.add(ImportedProxyEntry(parsed.displayName, parsed.protocolLabel, uriOrJson.trim()))
+    }
+
+    private fun isGzip(bytes: ByteArray): Boolean =
+        bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0x1F && (bytes[1].toInt() and 0xFF) == 0x8B
+
+    private fun decompressGzipLimited(bytes: ByteArray, maxBytes: Int): Result<ByteArray> = runCatching {
+        GZIPInputStream(ByteArrayInputStream(bytes)).use { input ->
+            val output = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("Decompressed file exceeds 2 MB limit.")
+                }
+                output.write(buf, 0, read)
+            }
+            output.toByteArray()
+        }
     }
 
     private fun isLikelyBinary(bytes: ByteArray): Boolean {

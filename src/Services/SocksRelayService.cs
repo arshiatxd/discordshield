@@ -28,6 +28,7 @@ public sealed class SocksRelayService : IDisposable
     private string? _upstreamUsername;
     private string? _upstreamPassword;
     private long _totalConnections;
+    private long _failedConnections;
     private bool _isListening;
     private bool _disposed;
     private const int BackendAttemptTimeoutMs = 4500;
@@ -83,6 +84,8 @@ public sealed class SocksRelayService : IDisposable
     }
 
     public long TotalConnections => Interlocked.Read(ref _totalConnections);
+
+    public long FailedConnections => Interlocked.Read(ref _failedConnections);
 
     public bool IsListening
     {
@@ -806,6 +809,8 @@ public sealed class SocksRelayService : IDisposable
             catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException or InvalidOperationException)
             {
                 upstream?.Dispose();
+                Interlocked.Increment(ref _failedConnections);
+                DiagnosticTracker.RecordRelayError($"backend {host}:{port} -> {ex.GetType().Name}: {ex.Message}");
                 if (candidateIp is not null)
                 {
                     _dnsService.ReportIpFailure(host, candidateIp);

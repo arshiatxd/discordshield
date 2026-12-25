@@ -4,8 +4,10 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.zip.GZIPOutputStream
 
 class ProxyFileImporterTest {
     @Test
@@ -157,5 +159,32 @@ class ProxyFileImporterTest {
     fun rejectsEmptyAndOversizedFiles() {
         assertTrue(ProxyFileImporter.importBytes(ByteArray(0), "empty.txt").isFailure)
         assertTrue(ProxyFileImporter.importBytes(ByteArray(ProxyFileImporter.MAX_FILE_BYTES + 1), "huge.json").isFailure)
+    }
+
+    @Test
+    fun importsGzippedSubscriptionDoubleBase64UrlEncodedAndSip008() {
+        val raw = "vless://11111111-2222-3333-4444-555555555555@gz.example.com:22222?encryption=none&security=none&type=tcp#PlainGzip"
+        val gzOut = ByteArrayOutputStream()
+        GZIPOutputStream(gzOut).use { it.write(raw.toByteArray(StandardCharsets.UTF_8)) }
+        val gzRes = ProxyFileImporter.importBytes(gzOut.toByteArray(), "config.sub.gz")
+        assertTrue(gzRes.isSuccess)
+        assertEquals("PlainGzip", gzRes.getOrThrow().entries[0].label)
+
+        val once = Base64.getEncoder().encodeToString(raw.toByteArray(StandardCharsets.UTF_8))
+        val twice = Base64.getEncoder().encodeToString(once.toByteArray(StandardCharsets.UTF_8))
+        val b64Res = ProxyFileImporter.importBytes(twice.toByteArray(StandardCharsets.UTF_8), "double.sub")
+        assertTrue(b64Res.isSuccess)
+        assertEquals("PlainGzip", b64Res.getOrThrow().entries[0].label)
+
+        val urlEncoded = "vless%3A%2F%2F11111111-2222-3333-4444-555555555555%40url.example.com%3A443%3Fsecurity%3Dtls%23UrlNode"
+        val urlRes = ProxyFileImporter.importText(urlEncoded, "Shared link")
+        assertTrue(urlRes.isSuccess)
+        assertEquals("UrlNode", urlRes.getOrThrow().entries[0].label)
+
+        val sip008 = """{"version":1,"servers":[{"remarks":"SipNode","server":"ss.example.com","server_port":8388,"method":"aes-256-gcm","password":"pw"}]}"""
+        val sipRes = ProxyFileImporter.importBytes(sip008.toByteArray(StandardCharsets.UTF_8), "sip008.json")
+        assertTrue(sipRes.isSuccess)
+        assertEquals("SipNode", sipRes.getOrThrow().entries[0].label)
+        assertEquals("SS", sipRes.getOrThrow().entries[0].protocolLabel)
     }
 }

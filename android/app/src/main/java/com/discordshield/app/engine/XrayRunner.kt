@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.TimeUnit
 
 class XrayRunner {
     @Volatile
@@ -30,10 +31,14 @@ class XrayRunner {
         stop()
         lastError = ""
 
+        val summary = buildConfigSummary(parsed, localPort)
+        DiagnosticTracker.beginXrayRun(summary)
+
         val bin = File(nativeLibDir, "libxray.so")
         if (!bin.exists()) {
-            val msg = "V2Ray core requires 64-bit ARM/x86_64; use SOCKS5/HTTP proxy on 32-bit devices."
+            val msg = "V2Ray core requires a supported native binary; use SOCKS5/HTTP proxy if unavailable."
             lastError = msg
+            DiagnosticTracker.appendXrayLine(msg)
             return@withContext Result.failure(IllegalStateException(msg))
         }
 
@@ -42,6 +47,7 @@ class XrayRunner {
         } catch (e: Exception) {
             val msg = e.message ?: "Invalid Xray configuration."
             lastError = msg
+            DiagnosticTracker.appendXrayLine(msg)
             return@withContext Result.failure(IllegalArgumentException(msg, e))
         }
 
@@ -56,18 +62,18 @@ class XrayRunner {
                 .start()
             process = proc
 
-            Thread({
+            val readerThread = Thread({
                 try {
                     proc.inputStream.bufferedReader().useLines { lines ->
                         for (line in lines) {
                             val trimmed = line.trim()
-                            if (trimmed.isNotEmpty() && (
-                                    trimmed.contains("error", ignoreCase = true) ||
-                                        trimmed.contains("failed", ignoreCase = true) ||
-                                        trimmed.contains("panic", ignoreCase = true)
-                                    )
+                            if (trimmed.isEmpty()) continue
+                            DiagnosticTracker.appendXrayLine(trimmed)
+                            if (trimmed.contains("error", ignoreCase = true) ||
+                                trimmed.contains("failed", ignoreCase = true) ||
+                                trimmed.contains("panic", ignoreCase = true)
                             ) {
-                                lastError = trimmed.take(180)
+                                lastError = formatConciseError(trimmed)
                             }
                         }
                     }
@@ -78,10 +84,13 @@ class XrayRunner {
                 start()
             }
 
-            val deadline = System.currentTimeMillis() + 3000L
+            val deadline = System.currentTimeMillis() + 3500L
             while (System.currentTimeMillis() < deadline) {
                 if (!proc.isAlive) {
-                    val msg = lastError.ifBlank { "Xray exited with code ${proc.exitValue()}" }
+                    readerThread.join(250L)
+                    val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
+                    DiagnosticTracker.setXrayExit(exitCode)
+                    val msg = lastError.ifBlank { "Xray exited with code $exitCode" }
                     stop()
                     return@withContext Result.failure(IllegalStateException(msg))
                 }
@@ -94,20 +103,25 @@ class XrayRunner {
                     false
                 }
                 if (ready) {
+                    DiagnosticTracker.recordEvent("XRAY", "ready port=$localPort")
                     return@withContext Result.success(Unit)
                 }
                 delay(50L)
             }
 
             if (!proc.isAlive) {
-                val msg = lastError.ifBlank { "Xray failed to start." }
+                readerThread.join(250L)
+                val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
+                DiagnosticTracker.setXrayExit(exitCode)
+                val msg = lastError.ifBlank { "Xray failed to start (code $exitCode)." }
                 stop()
                 return@withContext Result.failure(IllegalStateException(msg))
             }
             Result.success(Unit)
         } catch (e: Exception) {
-            val msg = e.message ?: "Failed to launch Xray core."
+            val msg = formatConciseError(e.message ?: "Failed to launch Xray core.")
             lastError = msg
+            DiagnosticTracker.appendXrayLine(msg)
             stop()
             Result.failure(IllegalStateException(msg, e))
         }
@@ -119,7 +133,7 @@ class XrayRunner {
         if (proc != null) {
             try { proc.destroy() } catch (_: Exception) {}
             try {
-                if (!proc.waitFor(400L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (!proc.waitFor(400L, TimeUnit.MILLISECONDS)) {
                     proc.destroyForcibly()
                 }
             } catch (_: Exception) {
@@ -134,9 +148,34 @@ class XrayRunner {
     }
 
     companion object {
+        fun formatConciseError(rawLine: String): String {
+            var cleaned = DiagnosticTracker.sanitize(rawLine).trim()
+            if (cleaned.contains(" > ")) {
+                cleaned = cleaned.substringAfterLast(" > ").trim()
+            }
+            cleaned = cleaned
+                .removePrefix("infra/conf:")
+                .removePrefix("main:")
+                .removePrefix("Failed to start:")
+                .trim()
+            return if (cleaned.length > 220) cleaned.take(220).trimEnd() + "\u2026" else cleaned
+        }
+
+        private fun buildConfigSummary(parsed: ParsedCustomProxy, localPort: Int): String {
+            val hostKind = when {
+                parsed.host.isBlank() -> "json"
+                parsed.host.contains(':') -> "ipv6"
+                parsed.host.all { it.isDigit() || it == '.' } -> "ipv4"
+                else -> "domain"
+            }
+            return "proto=${parsed.protocolLabel} host=$hostKind:${parsed.port} local=$localPort"
+        }
+
         suspend fun testCustomProxy(context: Context, uri: String): Pair<Boolean, String> {
             val parsed = ProxyUriParser.parse(uri).getOrElse {
-                return false to (it.message ?: "Invalid proxy URI")
+                val msg = it.message ?: "Invalid proxy URI"
+                DiagnosticTracker.setCustomProxyTest("parse failed: $msg")
+                return false to msg
             }
 
             val xrayRunner = XrayRunner()
@@ -159,7 +198,9 @@ class XrayRunner {
                             xrayPort
                         )
                         if (startRes.isFailure) {
-                            return false to (startRes.exceptionOrNull()?.message ?: "Xray failed to start")
+                            val msg = startRes.exceptionOrNull()?.message ?: "Xray failed to start"
+                            DiagnosticTracker.setCustomProxyTest("${parsed.protocolLabel} -> start failed: $msg")
+                            return false to msg
                         }
                         relay.setUpstream(
                             SocksRelayServer.UpstreamConfig(
@@ -196,12 +237,18 @@ class XrayRunner {
                 val verifier = GatewayVerifier(relayPort)
                 val result = verifier.verify(1)
                 if (result.success) {
-                    true to "Verified \u2022 ${result.latencyMs} ms (${parsed.protocolLabel})"
+                    val okMsg = "Verified \u2022 ${result.latencyMs} ms (${parsed.protocolLabel})"
+                    DiagnosticTracker.setCustomProxyTest("${parsed.protocolLabel} -> $okMsg")
+                    true to okMsg
                 } else {
-                    false to "${parsed.protocolLabel} failed: ${result.detail}"
+                    val failMsg = "${parsed.protocolLabel} failed: ${result.detail}"
+                    DiagnosticTracker.setCustomProxyTest(failMsg)
+                    false to failMsg
                 }
             } catch (e: Exception) {
-                false to (e.message ?: "Test failed")
+                val errMsg = e.message ?: "Test failed"
+                DiagnosticTracker.setCustomProxyTest("${parsed.protocolLabel} -> error: $errMsg")
+                false to errMsg
             } finally {
                 relay.stop()
                 xrayRunner.stop()

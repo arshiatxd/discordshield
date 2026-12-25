@@ -3,6 +3,7 @@ namespace DiscordTunnel.Services;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -73,6 +74,13 @@ public static class ProxyFileImporter
         }
     }
 
+    public static string InspectHeaderHex(byte[] bytes, int maxBytes = 8)
+    {
+        if (bytes.Length == 0) return string.Empty;
+        int count = Math.Min(bytes.Length, maxBytes);
+        return Convert.ToHexString(bytes, 0, count);
+    }
+
     public static bool TryImportBytes(byte[] bytes, string? fileName, out ImportedProxyResult? result, out string error)
     {
         result = null;
@@ -91,7 +99,18 @@ public static class ProxyFileImporter
             return false;
         }
 
-        if (IsLikelyBinary(bytes))
+        byte[] effectiveBytes = bytes;
+        if (IsGzip(bytes))
+        {
+            if (!TryDecompressGzipLimited(bytes, MaxFileBytes, out byte[]? inflated, out string gzErr) || inflated == null)
+            {
+                error = gzErr;
+                return false;
+            }
+            effectiveBytes = inflated;
+        }
+
+        if (IsLikelyBinary(effectiveBytes))
         {
             error = NpvtExtensions.Contains(ext)
                 ? NpvtLockedMessage
@@ -101,8 +120,8 @@ public static class ProxyFileImporter
             return false;
         }
 
-        string decoded = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF').Trim();
-        return TryParseTextInternal(decoded, sourceLabel, ext, allowBase64Decode: true, out result, out error);
+        string decoded = Encoding.UTF8.GetString(effectiveBytes).TrimStart('\uFEFF').Trim();
+        return TryParseTextInternal(decoded, sourceLabel, ext, base64Depth: 2, out result, out error);
     }
 
     public static bool TryImportText(string? rawText, string sourceName, out ImportedProxyResult? result, out string error)
@@ -121,14 +140,14 @@ public static class ProxyFileImporter
             error = "Text is too large (max 2 MB).";
             return false;
         }
-        return TryParseTextInternal(text, sourceLabel, ExtractExtension(sourceLabel), allowBase64Decode: true, out result, out error);
+        return TryParseTextInternal(text, sourceLabel, ExtractExtension(sourceLabel), base64Depth: 2, out result, out error);
     }
 
     private static bool TryParseTextInternal(
         string text,
         string sourceLabel,
         string ext,
-        bool allowBase64Decode,
+        int base64Depth,
         out ImportedProxyResult? result,
         out string error)
     {
@@ -158,6 +177,24 @@ public static class ProxyFileImporter
             return true;
         }
 
+        if (text.Contains("%3A%2F%2F", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                string urlDecoded = Uri.UnescapeDataString(text).Trim();
+                if (urlDecoded.Length > 0 && !string.Equals(urlDecoded, text, StringComparison.Ordinal))
+                {
+                    var urlUris = ExtractUriEntries(urlDecoded);
+                    if (urlUris.Count > 0)
+                    {
+                        result = new ImportedProxyResult(urlUris, sourceLabel);
+                        return true;
+                    }
+                }
+            }
+            catch { }
+        }
+
         if (string.Equals(ext, ".yaml", StringComparison.OrdinalIgnoreCase)
             || string.Equals(ext, ".yml", StringComparison.OrdinalIgnoreCase)
             || ProxiesHeaderRegex.IsMatch(text))
@@ -170,7 +207,7 @@ public static class ProxyFileImporter
             }
         }
 
-        if (allowBase64Decode)
+        if (base64Depth > 0)
         {
             string compact = text.Replace("\r", "").Replace("\n", "").Replace(" ", "").Replace("\t", "");
             if (compact.Length >= 16 && Base64CharsRegex.IsMatch(compact))
@@ -178,19 +215,25 @@ public static class ProxyFileImporter
                 byte[]? decodedBytes = TryDecodeBase64Flexible(compact);
                 if (decodedBytes is { Length: > 0 })
                 {
-                    if (IsLikelyBinary(decodedBytes))
+                    byte[] unwrapped = decodedBytes;
+                    if (IsGzip(decodedBytes) && TryDecompressGzipLimited(decodedBytes, MaxFileBytes, out byte[]? inflated, out _) && inflated != null)
                     {
-                        string headerAscii = Encoding.Latin1.GetString(decodedBytes, 0, Math.Min(8, decodedBytes.Length));
+                        unwrapped = inflated;
+                    }
+
+                    if (IsLikelyBinary(unwrapped))
+                    {
+                        string headerAscii = Encoding.Latin1.GetString(unwrapped, 0, Math.Min(8, unwrapped.Length));
                         error = (NpvtExtensions.Contains(ext) || headerAscii.StartsWith("npvt", StringComparison.OrdinalIgnoreCase))
                             ? NpvtLockedMessage
                             : "Encrypted or binary payload detected. Import an unlocked .json, .txt, .yaml, .sub file, or a proxy URI link.";
                         return false;
                     }
 
-                    string decodedText = Encoding.UTF8.GetString(decodedBytes).TrimStart('\uFEFF').Trim();
+                    string decodedText = Encoding.UTF8.GetString(unwrapped).TrimStart('\uFEFF').Trim();
                     if (decodedText.Length > 0 && !string.Equals(decodedText, text, StringComparison.Ordinal))
                     {
-                        if (TryParseTextInternal(decodedText, sourceLabel, ext, allowBase64Decode: false, out result, out _))
+                        if (TryParseTextInternal(decodedText, sourceLabel, ext, base64Depth - 1, out result, out _))
                         {
                             return true;
                         }
@@ -269,6 +312,24 @@ public static class ProxyFileImporter
                     entries.Add(new ImportedProxyEntry(parsed.DisplayName, label, text));
                     return entries;
                 }
+            }
+
+            if (obj["servers"] is JsonArray servers && servers.Count > 0)
+            {
+                foreach (var node in servers)
+                {
+                    if (node is not JsonObject srv) continue;
+                    string host = GetStr(srv, "server");
+                    int port = GetInt(srv, "server_port");
+                    string method = GetStr(srv, "method");
+                    string password = GetStr(srv, "password");
+                    if (host.Length == 0 || port is < 1 or > 65535 || method.Length == 0 || password.Length == 0) continue;
+                    string remarks = GetStr(srv, "remarks");
+                    if (remarks.Length == 0) remarks = $"{host}:{port}";
+                    string creds = Base64UrlEncode(Encoding.UTF8.GetBytes($"{method}:{password}"));
+                    AddParsedEntry(entries, $"ss://{creds}@{FormatHost(host)}:{port}#{UrlEncode(remarks)}");
+                }
+                if (entries.Count > 0) return entries;
             }
 
             ParseSingleJsonObject(obj, entries);
@@ -874,6 +935,40 @@ public static class ProxyFileImporter
         if (ProxyUriParser.TryParse(uriOrJson, out var parsed, out _) && parsed != null)
         {
             target.Add(new ImportedProxyEntry(parsed.DisplayName, parsed.ProtocolLabel, uriOrJson.Trim()));
+        }
+    }
+
+    private static bool IsGzip(byte[] bytes) => bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B;
+
+    private static bool TryDecompressGzipLimited(byte[] bytes, int maxBytes, out byte[]? inflated, out string error)
+    {
+        inflated = null;
+        error = string.Empty;
+        try
+        {
+            using var input = new MemoryStream(bytes);
+            using var gzip = new GZipStream(input, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = gzip.Read(buf, 0, buf.Length)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                {
+                    error = "Decompressed file exceeds 2 MB limit.";
+                    return false;
+                }
+                output.Write(buf, 0, read);
+            }
+            inflated = output.ToArray();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"Failed to decompress gzip file: {ex.Message}";
+            return false;
         }
     }
 

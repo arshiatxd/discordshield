@@ -40,9 +40,16 @@ namespace DiscordTunnel
 
             try
             {
+                var sw = Stopwatch.StartNew();
                 var info = await _updateService.CheckAsync(token);
-                if (info == null || _shutdownComplete) return;
+                sw.Stop();
+                if (info == null || _shutdownComplete)
+                {
+                    DiagnosticTracker.SetUpdateStatus($"up-to-date or unreachable ({sw.ElapsedMilliseconds}ms)");
+                    return;
+                }
 
+                DiagnosticTracker.SetUpdateStatus($"available v{info.Version.ToString(3)} ({sw.ElapsedMilliseconds}ms)");
                 _pendingUpdate = info;
                 string version = info.Version.ToString(3);
                 UpdateMenuItemText.Text = $"Update & Restart (v{version})";

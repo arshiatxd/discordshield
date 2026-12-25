@@ -441,6 +441,7 @@ namespace DiscordTunnel
                 Directory.CreateDirectory(_coreDir);
                 _enginePath = Path.Combine(_coreDir, "winws.exe");
                 _proxyPath = Path.Combine(_coreDir, "ciadpi.exe");
+                _diagnostics.SetCoreDirectory(_coreDir);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -541,7 +542,7 @@ namespace DiscordTunnel
             ClosePanel();
             _diagnostics.SetDnsProbe(_lastSystemDnsSummary, _dnsService.LastDohSummary);
             _diagnostics.SetDnsGate(_dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
-            _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
+            _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount, _socksRelay.FailedConnections);
             _diagnostics.SetUdpDesync(
                 _udpDesync.IsActive,
                 _udpDesync.DesyncedPackets,
@@ -740,12 +741,43 @@ namespace DiscordTunnel
         private void ImportProxyFromFile(string path)
         {
             bool ok = ProxyFileImporter.TryImportFile(path, out var result, out string error);
+            if (ok && result != null)
+            {
+                DiagnosticTracker.SetImportSummary($"file={result.SourceName} imported={result.Entries.Count}");
+            }
+            else
+            {
+                string magic = string.Empty;
+                long size = 0;
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.Exists)
+                    {
+                        size = info.Length;
+                        using var fs = info.OpenRead();
+                        byte[] head = new byte[8];
+                        int read = fs.Read(head, 0, head.Length);
+                        if (read > 0) magic = ProxyFileImporter.InspectHeaderHex(head, read);
+                    }
+                }
+                catch { }
+                DiagnosticTracker.SetImportSummary($"file={Path.GetFileName(path)} bytes={size} magic={magic} err={error}");
+            }
             ApplyImportResult(ok, result, error);
         }
 
         private void ImportProxyFromText(string text, string sourceName)
         {
             bool ok = ProxyFileImporter.TryImportText(text, sourceName, out var result, out string error);
+            if (ok && result != null)
+            {
+                DiagnosticTracker.SetImportSummary($"source={sourceName} bytes={text.Length} imported={result.Entries.Count}");
+            }
+            else
+            {
+                DiagnosticTracker.SetImportSummary($"source={sourceName} bytes={text.Length} err={error}");
+            }
             ApplyImportResult(ok, result, error);
         }
 
@@ -1341,6 +1373,8 @@ namespace DiscordTunnel
         private void OnTunnelOutputReceived(object sender, DataReceivedEventArgs e)
         {
             if (string.IsNullOrEmpty(e.Data)) return;
+
+            DiagnosticTracker.AppendEngineLine(e.Data);
 
             if (e.Data.Contains("Error opening filter", StringComparison.OrdinalIgnoreCase)
                 || e.Data.Contains("FWP_E_IN_USE", StringComparison.OrdinalIgnoreCase)

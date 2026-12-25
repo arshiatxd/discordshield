@@ -37,11 +37,15 @@ public sealed class CustomProxyService : IDisposable
         Stop();
         Volatile.Write(ref _lastError, string.Empty);
 
+        string summary = BuildConfigSummary(parsed, localSocksPort);
+        DiagnosticTracker.BeginXrayRun(summary);
+
         string xrayPath = Path.Combine(coreDir, "xray.exe");
         if (!File.Exists(xrayPath))
         {
             string msg = "xray.exe is missing from Core folder.";
             Volatile.Write(ref _lastError, msg);
+            DiagnosticTracker.AppendXrayLine(msg);
             return (false, msg);
         }
 
@@ -53,6 +57,7 @@ public sealed class CustomProxyService : IDisposable
         catch (Exception ex)
         {
             Volatile.Write(ref _lastError, ex.Message);
+            DiagnosticTracker.AppendXrayLine(ex.Message);
             return (false, ex.Message);
         }
 
@@ -97,12 +102,15 @@ public sealed class CustomProxyService : IDisposable
             bool ready = await WaitForPortAsync(localSocksPort, proc, TimeSpan.FromMilliseconds(3500), token).ConfigureAwait(false);
             if (!ready)
             {
+                int exitCode = proc.HasExited ? proc.ExitCode : -1;
+                if (proc.HasExited) DiagnosticTracker.SetXrayExit(exitCode);
                 string err = LastError;
-                if (string.IsNullOrWhiteSpace(err)) err = proc.HasExited ? $"Xray exited ({proc.ExitCode})" : "Xray timed out starting.";
+                if (string.IsNullOrWhiteSpace(err)) err = proc.HasExited ? $"Xray exited ({exitCode})" : "Xray timed out starting.";
                 Stop();
                 return (false, err);
             }
 
+            DiagnosticTracker.RecordEvent("XRAY", $"ready port={localSocksPort}");
             return (true, string.Empty);
         }
         catch (OperationCanceledException)
@@ -165,6 +173,7 @@ public sealed class CustomProxyService : IDisposable
     {
         if (!ProxyUriParser.TryParse(rawUri, out var parsed, out string parseError) || parsed == null)
         {
+            DiagnosticTracker.SetCustomProxyTest($"parse failed: {parseError}");
             return (false, parseError);
         }
 
@@ -211,10 +220,14 @@ public sealed class CustomProxyService : IDisposable
 
             if (resp.IsSuccessStatusCode && body.Contains("gateway.discord.gg", StringComparison.OrdinalIgnoreCase))
             {
-                return (true, $"Verified \u2022 {Math.Max(1, sw.ElapsedMilliseconds)} ms ({parsed.ProtocolLabel})");
+                string okMsg = $"Verified \u2022 {Math.Max(1, sw.ElapsedMilliseconds)} ms ({parsed.ProtocolLabel})";
+                DiagnosticTracker.SetCustomProxyTest($"{parsed.ProtocolLabel} -> {okMsg}");
+                return (true, okMsg);
             }
 
-            return (false, $"{parsed.ProtocolLabel} returned HTTP {(int)resp.StatusCode}");
+            string httpMsg = $"{parsed.ProtocolLabel} returned HTTP {(int)resp.StatusCode}";
+            DiagnosticTracker.SetCustomProxyTest(httpMsg);
+            return (false, httpMsg);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -222,7 +235,9 @@ public sealed class CustomProxyService : IDisposable
         }
         catch (Exception ex)
         {
-            return (false, $"{parsed.ProtocolLabel} failed: {ex.Message}");
+            string failMsg = $"{parsed.ProtocolLabel} failed: {ex.Message}";
+            DiagnosticTracker.SetCustomProxyTest(failMsg);
+            return (false, failMsg);
         }
         finally
         {
@@ -231,15 +246,46 @@ public sealed class CustomProxyService : IDisposable
         }
     }
 
+    public static string FormatConciseError(string rawLine)
+    {
+        string cleaned = DiagnosticTracker.Sanitize(rawLine).Trim();
+        int sep = cleaned.LastIndexOf(" > ", StringComparison.Ordinal);
+        if (sep >= 0 && sep + 3 < cleaned.Length)
+        {
+            cleaned = cleaned[(sep + 3)..].Trim();
+        }
+        foreach (string prefix in new[] { "infra/conf:", "main:", "Failed to start:" })
+        {
+            if (cleaned.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                cleaned = cleaned[prefix.Length..].Trim();
+            }
+        }
+        return cleaned.Length > 220 ? cleaned[..220].TrimEnd() + "\u2026" : cleaned;
+    }
+
+    private static string BuildConfigSummary(ParsedCustomProxy parsed, int localPort)
+    {
+        string hostKind = string.IsNullOrWhiteSpace(parsed.Host)
+            ? "json"
+            : parsed.Host.Contains(':')
+                ? "ipv6"
+                : IPAddress.TryParse(parsed.Host, out _)
+                    ? "ipv4"
+                    : "domain";
+        return $"proto={parsed.ProtocolLabel} host={hostKind}:{parsed.Port} local={localPort}";
+    }
+
     private void OnXrayOutput(object sender, DataReceivedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(e.Data)) return;
         string line = e.Data.Trim();
+        DiagnosticTracker.AppendXrayLine(line);
         if (line.Contains("error", StringComparison.OrdinalIgnoreCase)
             || line.Contains("failed", StringComparison.OrdinalIgnoreCase)
             || line.Contains("panic", StringComparison.OrdinalIgnoreCase))
         {
-            Volatile.Write(ref _lastError, line.Length > 180 ? line[..180] : line);
+            Volatile.Write(ref _lastError, FormatConciseError(line));
         }
     }
 

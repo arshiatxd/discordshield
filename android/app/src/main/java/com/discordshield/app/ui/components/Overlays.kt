@@ -34,9 +34,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -343,9 +345,11 @@ fun CustomProxyModalOverlay(
                         exit = scaleOut(targetScale = 0.95f, animationSpec = tween(130)) + fadeOut(tween(120))
                     )
                     .width(326.dp)
+                    .heightIn(max = 560.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(ShieldColors.SurfaceDark)
                     .border(1.dp, ShieldColors.FrameBorder, RoundedCornerShape(24.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 18.dp)
                     .clickable(
                         indication = null,
@@ -538,7 +542,8 @@ fun CustomProxyModalOverlay(
                         text = statusText,
                         color = sColor,
                         fontSize = 11.2.sp,
-                        maxLines = 2,
+                        lineHeight = 15.sp,
+                        maxLines = 5,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -517,7 +518,8 @@ class DiscordShieldVpnService : VpnService() {
             voice = relay.voiceStats(),
             txPackets = txPkts,
             rxPackets = rxPkts,
-            tunnelErr = tunErr
+            tunnelErr = tunErr,
+            failed = relay.failedCount()
         )
     }
 
@@ -765,7 +767,7 @@ class DiscordShieldVpnService : VpnService() {
         val uiState: StateFlow<TunnelUiState> = _uiState.asStateFlow()
 
         @Volatile
-        private var lastDiagnosticsProvider: (() -> String)? = null
+        private var lastDiagnosticsProvider: ((Context?) -> String)? = null
 
         fun updateRegionSelection(code: String, customProxyActive: Boolean = false) {
             val reg = RegionCatalog.find(code)
@@ -785,16 +787,23 @@ class DiscordShieldVpnService : VpnService() {
             _uiState.update { it.copy(splitTunnelEnabled = enabled) }
         }
 
-        fun buildCurrentDiagnostics(fallbackVersion: String): String {
-            return lastDiagnosticsProvider?.invoke()
+        fun buildCurrentDiagnostics(context: Context?, fallbackVersion: String): String {
+            return lastDiagnosticsProvider?.invoke(context)
                 ?: buildString {
                     val s = _uiState.value
                     appendLine("Discord Shield Android Diagnostics")
                     appendLine("Version: v$fallbackVersion")
                     appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} | ABIs: ${Build.SUPPORTED_ABIS.joinToString(",")}")
+                    if (context != null) {
+                        appendLine("Native Cores: ${DiagnosticTracker.describeNativeCores(context)}")
+                        appendLine("Active Network: ${DiagnosticTracker.describeActiveNetwork(context)}")
+                    }
                     appendLine("Region: ${s.selectedRegionCode}")
                     appendLine("Split Tunnel: ${if (s.splitTunnelEnabled) "Discord & browsers" else "All apps"}")
                     appendLine("Status: ${s.statusText} - ${s.subStatusText}")
+                    DiagnosticTracker.appendGlobalSections(this)
+                    DiagnosticTracker.appendRecentEvents(this)
                 }.trimEnd()
         }
 
@@ -823,6 +832,6 @@ class DiscordShieldVpnService : VpnService() {
     }
 
     init {
-        lastDiagnosticsProvider = { diagnostics.buildReport() }
+        lastDiagnosticsProvider = { ctx -> diagnostics.buildReport(ctx) }
     }
 }

@@ -29,6 +29,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.discordshield.app.data.PreferencesStore
+import com.discordshield.app.engine.DiagnosticTracker
 import com.discordshield.app.engine.ImportedProxyEntry
 import com.discordshield.app.engine.ImportedProxyResult
 import com.discordshield.app.engine.ProxyFileImporter
@@ -114,12 +115,17 @@ class MainActivity : ComponentActivity() {
             UpdateService.cleanupStaleDownloads(this@MainActivity, minAgeMs = 60_000L)
         }
         lifecycleScope.launch {
+            val checkStart = System.currentTimeMillis()
             val info = updateService.checkForUpdate()
+            val elapsed = System.currentTimeMillis() - checkStart
             if (info != null) {
+                DiagnosticTracker.setUpdateStatus("available v${info.version} (${elapsed}ms)")
                 availableUpdate = info
                 showUpdateModal = true
                 updatePrimaryLabel = "Update"
                 updateStatusText = ""
+            } else {
+                DiagnosticTracker.setUpdateStatus("up-to-date or unreachable (${elapsed}ms)")
             }
         }
 
@@ -233,7 +239,7 @@ class MainActivity : ComponentActivity() {
                     customProxyStatusOk = null
                 },
                 onCopyDiagnostics = {
-                    val report = DiscordShieldVpnService.buildCurrentDiagnostics(BuildConfig.VERSION_NAME)
+                    val report = DiscordShieldVpnService.buildCurrentDiagnostics(this@MainActivity, BuildConfig.VERSION_NAME)
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Discord Shield Diagnostics", report))
                     lifecycleScope.launch {
@@ -304,7 +310,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importProxyFromText(rawText: String, sourceName: String) {
-        applyImportResult(ProxyFileImporter.importText(rawText, sourceName))
+        val result = ProxyFileImporter.importText(rawText, sourceName)
+        result.onSuccess {
+            DiagnosticTracker.setImportSummary("source=$sourceName bytes=${rawText.length} imported=${it.entries.size}")
+        }.onFailure {
+            DiagnosticTracker.setImportSummary("source=$sourceName bytes=${rawText.length} err=${it.message}")
+        }
+        applyImportResult(result)
     }
 
     private fun importProxyFromUri(uri: Uri) {
@@ -313,7 +325,14 @@ class MainActivity : ComponentActivity() {
                 runCatching {
                     val displayName = resolveDisplayName(uri)
                     val bytes = readBytesLimited(uri, ProxyFileImporter.MAX_FILE_BYTES + 1)
-                    ProxyFileImporter.importBytes(bytes, displayName).getOrThrow()
+                    val res = ProxyFileImporter.importBytes(bytes, displayName)
+                    res.onSuccess {
+                        DiagnosticTracker.setImportSummary("file=$displayName bytes=${bytes.size} imported=${it.entries.size}")
+                    }.onFailure { err ->
+                        val hex = ProxyFileImporter.inspectHeaderHex(bytes)
+                        DiagnosticTracker.setImportSummary("file=$displayName bytes=${bytes.size} magic=$hex err=${err.message}")
+                    }
+                    res.getOrThrow()
                 }
             }
             applyImportResult(result)
