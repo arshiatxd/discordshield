@@ -29,7 +29,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Multi-ISP (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d",
@@ -39,7 +39,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "MCI / Irancell / Rightel",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
                         "-r", "1+s", "-s", "1:6:4+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-f", "-1+s", "-t", "4", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-d", "1+s", "-s", "3+s", "-o", "1", "-M", "h,d"
@@ -48,7 +48,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Shatel / TCI / Asiatech",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.arvancloud.ir", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-d", "1+s", "-s", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-o", "1", "-M", "h,d"
@@ -57,7 +57,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Domestic SNI",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
                         "-r", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "www.snapp.ir", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "8", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d"
                     )
@@ -65,7 +65,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Forward Fake SNI",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "8", "-Q", "rand", "-n", "www.google.com", "-M", "h,d",
                         "-A", "t,s", "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "10", "-Q", "rand", "-n", "cdn.jsdelivr.net", "-M", "h,d"
                     )
@@ -81,7 +81,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
@@ -90,7 +90,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Adaptive OOB",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -106,7 +106,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "TSPU Fake + Disorder",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.google.com", "-M", "h,d"
                     )
@@ -114,7 +114,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "TSPU Multi-Split",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -130,7 +130,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Voice + Media)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -138,7 +138,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Adaptive Fake SNI",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "www.cloudflare.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -154,7 +154,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -162,7 +162,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Adaptive Multi-Split",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -178,7 +178,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Disorder + Fake)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d"
                     )
@@ -186,7 +186,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Multi-Split",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1:6:4+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -202,7 +202,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -210,7 +210,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Multi-Split",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -226,7 +226,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -234,7 +234,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Adaptive OOB",
                     proxyArgs = listOf(
-                        "ciadpi", "-I", "0.0.0.0", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )

@@ -72,22 +72,46 @@ class UdpVoiceRelay(
             return
         }
 
-        if (parsed.dstPort == 443 && isQuicInitial(payload)) {
+        if (shouldDropQuic(parsed.dstHost, parsed.dstPort, payload)) {
             return
         }
 
-        val targetAddr = try {
-            InetAddress.getByName(parsed.dstHost)
-        } catch (_: Exception) {
-            return
-        }
+        val immediateAddr = CleanDnsService.parseLiteralIPv4(parsed.dstHost)
+            ?: if (parsed.dstHost.contains(':')) {
+                try {
+                    InetAddress.getByName(parsed.dstHost)
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                dnsService.getCachedIPv4(parsed.dstHost)
+            }
 
+        if (immediateAddr != null) {
+            forwardDatagram(upstreamSocket, immediateAddr, parsed.dstHost, parsed.dstPort, clientEndpoint.port, payload)
+        } else {
+            scope.launch(Dispatchers.IO) {
+                val resolved = dnsService.resolveIPv4Candidates(parsed.dstHost, backendPortProvider()).firstOrNull()
+                    ?: return@launch
+                forwardDatagram(upstreamSocket, resolved, parsed.dstHost, parsed.dstPort, clientEndpoint.port, payload)
+            }
+        }
+    }
+
+    private fun forwardDatagram(
+        upstreamSocket: DatagramSocket,
+        targetAddr: InetAddress,
+        dstHost: String,
+        dstPort: Int,
+        srcPort: Int,
+        payload: ByteArray
+    ) {
         if (payload.isNotEmpty()) {
-            maybeSendVoiceDecoys(upstreamSocket, targetAddr, parsed.dstHost, parsed.dstPort, clientEndpoint.port, payload)
+            maybeSendVoiceDecoys(upstreamSocket, targetAddr, dstHost, dstPort, srcPort, payload)
         }
 
         try {
-            upstreamSocket.send(DatagramPacket(payload, payload.size, targetAddr, parsed.dstPort))
+            upstreamSocket.send(DatagramPacket(payload, payload.size, targetAddr, dstPort))
         } catch (_: Exception) {
         }
     }
@@ -219,6 +243,7 @@ class UdpVoiceRelay(
         ttl: Int
     ) {
         if (payload.isEmpty()) return
+        val numericIp = targetAddr.hostAddress ?: dstHost
         repeat(count) {
             if (ttl > 0) {
                 val fd = try {
@@ -228,7 +253,7 @@ class UdpVoiceRelay(
                 }
                 if (fd >= 0) {
                     val sent = try {
-                        ByeDpiNative.jniSendUdpWithTtl(fd, payload, payload.size, dstHost, dstPort, ttl)
+                        ByeDpiNative.jniSendUdpWithTtl(fd, payload, payload.size, numericIp, dstPort, ttl)
                     } catch (_: Throwable) {
                         -1
                     }
@@ -258,6 +283,13 @@ class UdpVoiceRelay(
         private val stunDecoy2: ByteArray = hexToBytes(
             "000100642112a442d38a71c52e94b60f43e91da80006000c724d39586151326b5037566380220010437573746f6d5354554e2f312e303031002400046abc91e3802a000817c49b62d835aef1000800144e9327dab1650cf87942de16ac578339e60b74cd002500008055000431f78c4a80280004962de173"
         )
+
+        fun shouldDropQuic(dstHost: String, dstPort: Int, payload: ByteArray): Boolean {
+            if (dstPort != 443 || !isQuicInitial(payload)) return false
+            if (CleanDnsService.isDiscordManagedDomain(dstHost)) return true
+            val literal = CleanDnsService.parseLiteralIPv4(dstHost)
+            return literal != null && CleanDnsService.isKnownDiscordEdgeIp(literal)
+        }
 
         fun isDiscordDiscovery(payload: ByteArray): Boolean =
             payload.size in 70..80 &&

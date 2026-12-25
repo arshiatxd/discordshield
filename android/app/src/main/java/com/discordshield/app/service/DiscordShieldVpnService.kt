@@ -37,6 +37,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
 
 class DiscordShieldVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -164,9 +168,7 @@ class DiscordShieldVpnService : VpnService() {
                     }.toTypedArray()
 
                     startByeDpi(fullArgs)
-                    delay(if (multiStep) 600L else 800L)
-
-                    val alive = ByeDpiNative.jniIsRunning()
+                    val alive = waitForLoopbackPort(backendPort, if (multiStep) 1400L else 1800L)
                     if (!alive) {
                         val elapsed = System.currentTimeMillis() - stepStart
                         failure = "Proxy engine exited"
@@ -179,13 +181,7 @@ class DiscordShieldVpnService : VpnService() {
                     val result = verifier.verify(if (multiStep) 1 else 2)
                     val elapsed = System.currentTimeMillis() - stepStart
                     diagnostics.recordStep(region.code, strategy.label, alive, elapsed, result.success, result.detail)
-                    diagnostics.setStats(
-                        dnsService.lastDohSummary,
-                        relay.connectionCount(),
-                        dnsService.dohCount(),
-                        dnsService.edgeCount(),
-                        relay.voiceStats()
-                    )
+                    recordRelayDiagnostics(relay)
 
                     if (result.success) {
                         connected = true
@@ -219,6 +215,8 @@ class DiscordShieldVpnService : VpnService() {
                 }
 
                 startVpnTunnel(splitTunnel)
+                recordRelayDiagnostics(relay)
+
                 _uiState.update {
                     it.copy(
                         phase = ConnectionPhase.CONNECTED,
@@ -275,16 +273,44 @@ class DiscordShieldVpnService : VpnService() {
         }
     }
 
-    private fun startVpnTunnel(splitTunnel: Boolean) {
+    private suspend fun waitForLoopbackPort(port: Int, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var sawRunning = false
+        while (System.currentTimeMillis() < deadline) {
+            val running = ByeDpiNative.jniIsRunning()
+            if (running) {
+                sawRunning = true
+                val ready = try {
+                    Socket().use { s ->
+                        s.connect(InetSocketAddress("127.0.0.1", port), 150)
+                        true
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (ready) return true
+            } else if (sawRunning) {
+                return false
+            }
+            delay(50L)
+        }
+        return ByeDpiNative.jniIsRunning()
+    }
+
+    private suspend fun startVpnTunnel(splitTunnel: Boolean) {
         val builder = Builder()
             .setSession("Discord Shield")
             .setMtu(TUN_MTU)
-            .addAddress(TUN_IPV4, 30)
+            .addAddress(TUN_IPV4, 32)
             .addRoute("0.0.0.0", 0)
-            .addAddress(TUN_IPV6, 126)
+            .addAddress(TUN_IPV6, 128)
             .addRoute("::", 0)
-            .addDnsServer(VIRTUAL_DNS)
+            .addDnsServer(MAPDNS_IPV4)
             .setConfigureIntent(openAppPendingIntent())
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
 
         if (splitTunnel) {
             var addedCount = 0
@@ -323,15 +349,68 @@ class DiscordShieldVpnService : VpnService() {
             appendLine("  port: $LOCAL_SOCKS_PORT")
             appendLine("  address: 127.0.0.1")
             appendLine("  udp: 'udp'")
+            appendLine("mapdns:")
+            appendLine("  address: $MAPDNS_IPV4")
+            appendLine("  port: 53")
+            appendLine("  network: 100.64.0.0")
+            appendLine("  netmask: 255.192.0.0")
+            appendLine("  cache-size: 10000")
+            appendLine("misc:")
+            appendLine("  task-stack-size: 86016")
         }
 
+        val libPath = File(applicationInfo.nativeLibraryDir, "libhev-socks5-tunnel.so").absolutePath
         val fdNum = pfd.fd
-        tunnelThread = Thread({
-            TProxyNative.startTunnel(config, fdNum)
+        val rcHolder = AtomicInteger(0)
+        val thread = Thread({
+            rcHolder.set(TProxyNative.startTunnel(libPath, config, fdNum))
         }, "DiscordShield-HevTunnel").apply {
             isDaemon = true
             start()
         }
+        tunnelThread = thread
+
+        val deadline = System.currentTimeMillis() + 500L
+        while (System.currentTimeMillis() < deadline) {
+            if (TProxyNative.isTunnelRunning()) return
+            if (!thread.isAlive) break
+            delay(25L)
+        }
+
+        if (!thread.isAlive && rcHolder.get() != 0) {
+            val err = try { TProxyNative.getLastError() } catch (_: Throwable) { "" }
+            try { tunFd?.close() } catch (_: Exception) {}
+            tunFd = null
+            tunnelThread = null
+            throw IllegalStateException("TUN tunnel failed (rc=${rcHolder.get()}: $err)")
+        }
+    }
+
+    private fun recordRelayDiagnostics(relay: SocksRelayServer) {
+        val tunStats = try {
+            TProxyNative.getTunnelStats()
+        } catch (_: Throwable) {
+            LongArray(4)
+        }
+        val tunErr = try {
+            TProxyNative.getLastError()
+        } catch (_: Throwable) {
+            ""
+        }
+        val txPkts = if (tunStats.isNotEmpty()) tunStats[0] else 0L
+        val rxPkts = if (tunStats.size >= 3) tunStats[2] else 0L
+        diagnostics.setStats(
+            dohSummary = dnsService.lastDohSummary,
+            connections = relay.connectionCount(),
+            proxied = relay.proxiedCount(),
+            direct = relay.directCount(),
+            dohCount = dnsService.dohCount(),
+            edgeCount = dnsService.edgeCount(),
+            voice = relay.voiceStats(),
+            txPackets = txPkts,
+            rxPackets = rxPkts,
+            tunnelErr = tunErr
+        )
     }
 
     private fun startBackgroundPing(activeProfile: String) {
@@ -341,15 +420,7 @@ class DiscordShieldVpnService : VpnService() {
                 delay(15_000L)
                 if (_uiState.value.phase != ConnectionPhase.CONNECTED) break
                 val latency = verifier.ping()
-                socksRelay?.let { relay ->
-                    diagnostics.setStats(
-                        dnsService.lastDohSummary,
-                        relay.connectionCount(),
-                        dnsService.dohCount(),
-                        dnsService.edgeCount(),
-                        relay.voiceStats()
-                    )
-                }
+                socksRelay?.let { recordRelayDiagnostics(it) }
                 if (latency > 0) {
                     _uiState.update {
                         if (it.phase != ConnectionPhase.CONNECTED) it else it.copy(
@@ -561,10 +632,10 @@ class DiscordShieldVpnService : VpnService() {
         const val EXTRA_SPLIT_TUNNEL = "split_tunnel"
 
         private const val LOCAL_SOCKS_PORT = 1080
-        private const val TUN_MTU = 1400
-        private const val TUN_IPV4 = "10.255.0.1"
+        private const val TUN_MTU = 8500
+        private const val TUN_IPV4 = "198.18.0.1"
         private const val TUN_IPV6 = "fc00::1"
-        private const val VIRTUAL_DNS = "10.255.0.2"
+        private const val MAPDNS_IPV4 = "198.18.0.2"
         private const val CHANNEL_ID = "discord_shield_vpn"
         private const val NOTIFICATION_ID = 1001
 
@@ -622,7 +693,10 @@ class DiscordShieldVpnService : VpnService() {
             "com.vivaldi.browser",
             "com.duckduckgo.mobile.android",
             "com.kiwibrowser.browser",
-            "com.yandex.browser"
+            "com.yandex.browser",
+            "com.mi.globalbrowser",
+            "com.android.browser",
+            "com.huawei.browser"
         )
     }
 

@@ -5,6 +5,9 @@ object TProxyNative {
         System.loadLibrary("byedpi")
     }
 
-    external fun startTunnel(config: String, fd: Int): Int
+    external fun startTunnel(libPath: String, config: String, fd: Int): Int
     external fun stopTunnel()
+    external fun isTunnelRunning(): Boolean
+    external fun getTunnelStats(): LongArray
+    external fun getLastError(): String
 }

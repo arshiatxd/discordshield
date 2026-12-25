@@ -1,10 +1,10 @@
 package com.discordshield.app.engine
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -43,6 +43,14 @@ class CleanDnsService {
         cache.clear()
     }
 
+    fun getCachedIPv4(host: String): Inet4Address? {
+        val normalized = host.trim().trimEnd('.').lowercase(Locale.US)
+        if (normalized.isEmpty()) return null
+        val entry = cache[normalized] ?: return null
+        if (entry.expiresAtMs <= System.currentTimeMillis()) return null
+        return entry.ips.firstOrNull()
+    }
+
     suspend fun resolveIPv4Candidates(host: String, backendSocksPort: Int): List<Inet4Address> {
         val normalized = host.trim().trimEnd('.').lowercase(Locale.US)
         if (normalized.isEmpty()) return emptyList()
@@ -56,17 +64,11 @@ class CleanDnsService {
             if (cached.expiresAtMs > now) return cached.ips
         }
 
-        val publicResult = withTimeoutOrNull(950L) { queryPublicDns(normalized) }
-        val dohResult = if (publicResult.isNullOrEmpty() && backendSocksPort > 0) {
-            withTimeoutOrNull(2200L) { queryDoh(normalized, backendSocksPort) }
+        val isDiscord = isDiscordManagedDomain(normalized)
+        val resolved = if (isDiscord) {
+            resolveDiscordDomain(normalized, backendSocksPort)
         } else {
-            null
-        }
-
-        val resolved = when {
-            !publicResult.isNullOrEmpty() -> publicResult
-            !dohResult.isNullOrEmpty() -> dohResult
-            else -> emptyList()
+            resolveGeneralDomain(normalized, backendSocksPort)
         }
 
         if (resolved.isNotEmpty()) {
@@ -98,40 +100,84 @@ class CleanDnsService {
         cache[normalized] = entry.copy(ips = rotated)
     }
 
-    private suspend fun queryPublicDns(host: String): List<Inet4Address> = coroutineScope {
-        val txId = ((queryIdSeq.getAndIncrement() and 0xFFFF) or 1)
+    private suspend fun resolveGeneralDomain(host: String, backendSocksPort: Int): List<Inet4Address> {
+        val txId = nextTxId()
         val query = buildDnsQuery(host, txId)
 
-        val udpTasks = publicUdpResolvers.map { (ip, port) ->
-            async(Dispatchers.IO) {
-                queryUdpResolver(ip, port, query, txId)
-            }
+        val wave1 = mutableListOf<suspend () -> List<Inet4Address>>()
+        wave1.add { querySystemDns(host) }
+        for ((ip, port) in generalUdpResolvers) {
+            wave1.add { queryUdpResolver(ip, port, query, txId) }
         }
-        for (task in udpTasks) {
-            val ips = task.await()
-            if (ips.isNotEmpty()) {
-                return@coroutineScope ips
-            }
+        for (endpoint in directDohEndpoints) {
+            wave1.add { querySingleDoh(endpoint, query, Proxy.NO_PROXY) }
         }
 
-        val tcpTasks = publicTcpResolvers.map { (ip, port) ->
-            async(Dispatchers.IO) {
-                queryTcpResolver(ip, port, query, txId)
+        val first = raceResolvers(1500L, wave1)
+        if (first.isNotEmpty()) return first
+
+        if (backendSocksPort > 0) {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", backendSocksPort))
+            val wave2 = mutableListOf<suspend () -> List<Inet4Address>>()
+            for (endpoint in proxiedDohEndpoints) {
+                wave2.add { querySingleDoh(endpoint, query, proxy) }
+            }
+            for ((ip, port) in publicTcpResolvers) {
+                wave2.add { queryTcpResolver(ip, port, query, txId) }
+            }
+            return raceResolvers(2000L, wave2)
+        }
+        return emptyList()
+    }
+
+    private suspend fun resolveDiscordDomain(host: String, backendSocksPort: Int): List<Inet4Address> {
+        val txId = nextTxId()
+        val query = buildDnsQuery(host, txId)
+
+        val racers = mutableListOf<suspend () -> List<Inet4Address>>()
+        for ((ip, port) in discordUdpResolvers) {
+            racers.add { queryUdpResolver(ip, port, query, txId) }
+        }
+        for ((ip, port) in publicTcpResolvers) {
+            racers.add { queryTcpResolver(ip, port, query, txId) }
+        }
+        for (endpoint in directDohEndpoints) {
+            racers.add { querySingleDoh(endpoint, query, Proxy.NO_PROXY) }
+        }
+        if (backendSocksPort > 0) {
+            val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", backendSocksPort))
+            for (endpoint in proxiedDohEndpoints) {
+                racers.add { querySingleDoh(endpoint, query, proxy) }
             }
         }
-        for (task in tcpTasks) {
-            val ips = task.await()
-            if (ips.isNotEmpty()) {
-                return@coroutineScope ips
+        return raceResolvers(1800L, racers)
+    }
+
+    private fun nextTxId(): Int = (queryIdSeq.getAndIncrement() and 0xFFFF) or 1
+
+    private fun querySystemDns(host: String): List<Inet4Address> {
+        return try {
+            val addresses = InetAddress.getAllByName(host)
+            val parsed = mutableListOf<Inet4Address>()
+            for (addr in addresses) {
+                if (addr is Inet4Address && !isPoisonedOrInvalidIPv4(addr) && !parsed.contains(addr)) {
+                    parsed.add(addr)
+                    if (parsed.size >= 8) break
+                }
             }
+            if (parsed.isNotEmpty() && (lastDohSummary == "pending" || lastDohSummary == "failed" || lastDohSummary == "edge-fallback")) {
+                lastDohSummary = "sys-dns"
+            }
+            parsed
+        } catch (_: Exception) {
+            emptyList()
         }
-        emptyList()
     }
 
     private fun queryUdpResolver(ip: String, port: Int, query: ByteArray, expectedId: Int): List<Inet4Address> {
         return try {
             DatagramSocket().use { socket ->
-                socket.soTimeout = 750
+                socket.soTimeout = 1200
                 val addr = InetAddress.getByName(ip)
                 socket.send(DatagramPacket(query, query.size, addr, port))
                 val buf = ByteArray(1500)
@@ -150,8 +196,8 @@ class CleanDnsService {
     private fun queryTcpResolver(ip: String, port: Int, query: ByteArray, expectedId: Int): List<Inet4Address> {
         return try {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(ip, port), 800)
-                socket.soTimeout = 800
+                socket.connect(InetSocketAddress(ip, port), 1200)
+                socket.soTimeout = 1200
                 val out = socket.getOutputStream()
                 out.write(byteArrayOf(((query.size shr 8) and 0xFF).toByte(), (query.size and 0xFF).toByte()))
                 out.write(query)
@@ -170,22 +216,16 @@ class CleanDnsService {
         }
     }
 
-    private suspend fun queryDoh(host: String, backendSocksPort: Int): List<Inet4Address> = coroutineScope {
-        val query = buildDnsQuery(host, 0x1A2B)
-        val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", backendSocksPort))
-        val tasks = dohEndpoints.map { endpoint ->
-            async(Dispatchers.IO) { querySingleDoh(endpoint, query, proxy) }
-        }
-        val results = tasks.awaitAll()
-        results.firstOrNull { it.isNotEmpty() } ?: emptyList()
-    }
-
     private fun querySingleDoh(endpoint: String, query: ByteArray, proxy: Proxy): List<Inet4Address> {
         return try {
-            val conn = URL(endpoint).openConnection(proxy) as HttpURLConnection
+            val conn = (if (proxy == Proxy.NO_PROXY) {
+                URL(endpoint).openConnection()
+            } else {
+                URL(endpoint).openConnection(proxy)
+            }) as HttpURLConnection
             conn.requestMethod = "POST"
-            conn.connectTimeout = 1800
-            conn.readTimeout = 1800
+            conn.connectTimeout = 1500
+            conn.readTimeout = 1500
             conn.doOutput = true
             conn.setRequestProperty("Accept", "application/dns-message")
             conn.setRequestProperty("Content-Type", "application/dns-message")
@@ -214,6 +254,9 @@ class CleanDnsService {
             matchesAny(normalized, staticEdgeDomains) -> staticEdgeIps
             matchesAny(normalized, updaterGcpDomains) -> updaterGcpIps
             matchesAny(normalized, legacyDlDomains) -> legacyDlIps
+            matchesAny(normalized, gatewayDomains) -> gatewayEdgeIps
+            matchesAny(normalized, cdnDomains) -> cdnEdgeIps
+            matchesAny(normalized, mediaDomains) -> mediaEdgeIps
             matchesAny(normalized, edgeDomains) -> cloudflareEdgeIps
             else -> return emptyList()
         }
@@ -223,18 +266,56 @@ class CleanDnsService {
         }
     }
 
+    internal suspend fun raceResolvers(
+        timeoutMs: Long,
+        resolvers: List<suspend () -> List<Inet4Address>>
+    ): List<Inet4Address> {
+        if (resolvers.isEmpty()) return emptyList()
+        return withTimeoutOrNull(timeoutMs) {
+            coroutineScope {
+                val winner = CompletableDeferred<List<Inet4Address>>()
+                val remaining = AtomicInteger(resolvers.size)
+                val jobs = resolvers.map { resolver ->
+                    launch(Dispatchers.IO) {
+                        val result = try {
+                            resolver()
+                        } catch (_: CancellationException) {
+                            emptyList()
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        if (result.isNotEmpty()) {
+                            winner.complete(result)
+                        } else if (remaining.decrementAndGet() == 0) {
+                            winner.complete(emptyList())
+                        }
+                    }
+                }
+                val chosen = winner.await()
+                jobs.forEach { it.cancel() }
+                chosen
+            }
+        } ?: emptyList()
+    }
+
     companion object {
-        private val edgeDomains = arrayOf(
-            "discord.com", "discord.gg", "discordapp.com", "latency.discord.media",
-            "discordcdn.com", "discord.co", "discord.gift", "discord.new",
-            "discord.design", "discord.dev", "discordstatus.com", "dis.gd",
-            "inv.wtf", "discordsays.com", "media.discordapp.net",
-            "images-ext-1.discordapp.net", "images-ext-2.discordapp.net"
+        private val gatewayDomains = arrayOf("gateway.discord.gg")
+        private val cdnDomains = arrayOf("cdn.discordapp.com")
+        private val mediaDomains = arrayOf(
+            "media.discordapp.net",
+            "images-ext-1.discordapp.net",
+            "images-ext-2.discordapp.net"
         )
         private val staticDomains = arrayOf("static.discord.com")
         private val staticEdgeDomains = arrayOf("static-edge.discord.com")
         private val updaterGcpDomains = arrayOf("dl2.discordapp.net", "stable.dl2.discordapp.net")
         private val legacyDlDomains = arrayOf("dl.discordapp.net")
+        private val edgeDomains = arrayOf(
+            "discord.com", "discord.gg", "discordapp.com", "status.discord.com",
+            "latency.discord.media", "discordcdn.com", "discord.co", "discord.gift",
+            "discord.new", "discord.design", "discord.dev", "discordstatus.com",
+            "dis.gd", "inv.wtf", "discordsays.com"
+        )
 
         private val managedDomains = arrayOf(
             "discord.com", "discord.gg", "discordapp.com", "discordapp.net",
@@ -248,39 +329,66 @@ class CleanDnsService {
             "discord-attachments-uploads-prd.storage.googleapis.com"
         )
 
-        private val cloudflareEdgeIps = arrayOf("162.159.135.232", "162.159.136.232", "162.159.137.232", "162.159.138.232")
+        private val gatewayEdgeIps = arrayOf(
+            "162.159.135.234", "162.159.136.234", "162.159.134.234",
+            "162.159.130.234", "162.159.133.234"
+        )
+        private val cdnEdgeIps = arrayOf(
+            "162.159.130.233", "162.159.133.233", "162.159.134.233",
+            "162.159.135.233", "162.159.129.233"
+        )
+        private val mediaEdgeIps = arrayOf(
+            "162.159.129.232", "162.159.130.232", "162.159.128.232",
+            "162.159.133.232", "162.159.134.232"
+        )
+        private val cloudflareEdgeIps = arrayOf(
+            "162.159.135.232", "162.159.136.232", "162.159.137.232",
+            "162.159.138.232", "162.159.128.233"
+        )
         private val staticIps = arrayOf("34.54.86.23")
         private val staticEdgeIps = arrayOf("34.126.224.98")
         private val updaterGcpIps = arrayOf("34.126.226.51")
         private val legacyDlIps = arrayOf("104.18.48.115", "104.18.52.172")
 
-        private val publicUdpResolvers = listOf(
+        private val generalUdpResolvers = listOf(
+            "1.1.1.1" to 53,
+            "8.8.8.8" to 53,
+            "9.9.9.9" to 53,
+            "77.88.8.8" to 1253,
+            "94.140.14.14" to 5353,
             "208.67.220.220" to 443,
-            "208.67.222.222" to 443,
+            "208.67.222.222" to 5353
+        )
+
+        private val discordUdpResolvers = listOf(
             "77.88.8.8" to 1253,
             "77.88.8.1" to 1253,
-            "208.67.222.222" to 5353,
             "94.140.14.14" to 5353,
+            "208.67.222.222" to 5353,
+            "208.67.220.220" to 443,
+            "208.67.222.222" to 443,
             "1.1.1.1" to 53,
             "8.8.8.8" to 53
         )
 
         private val publicTcpResolvers = listOf(
-            "208.67.220.220" to 5353,
             "94.140.14.14" to 5353,
             "77.88.8.8" to 1253,
             "1.1.1.1" to 53,
             "8.8.8.8" to 53
         )
 
-        private val dohEndpoints = listOf(
+        private val directDohEndpoints = listOf(
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query",
+            "https://1.0.0.1/dns-query"
+        )
+
+        private val proxiedDohEndpoints = listOf(
             "https://1.1.1.1/dns-query",
             "https://1.0.0.1/dns-query",
             "https://8.8.8.8/dns-query",
-            "https://8.8.4.4/dns-query",
-            "https://9.9.9.9/dns-query",
-            "https://dns.google/dns-query",
-            "https://dns.adguard-dns.com/dns-query"
+            "https://8.8.4.4/dns-query"
         )
 
         private val turkTelekomBlockV6 = byteArrayOf(
@@ -291,6 +399,25 @@ class CleanDnsService {
         fun isDiscordManagedDomain(host: String): Boolean {
             val normalized = host.trim().trimEnd('.').lowercase(Locale.US)
             return normalized.isNotEmpty() && matchesAny(normalized, managedDomains)
+        }
+
+        fun isKnownDiscordEdgeIp(address: InetAddress): Boolean {
+            if (address !is Inet4Address) return false
+            val b = address.address
+            if (b.size != 4) return false
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            val b2 = b[2].toInt() and 0xFF
+            val b3 = b[3].toInt() and 0xFF
+            return when {
+                b0 == 162 && b1 == 159 && b2 in 128..143 -> true
+                b0 == 34 && b1 == 54 && b2 == 86 && b3 == 23 -> true
+                b0 == 34 && b1 == 126 && b2 == 224 && b3 == 98 -> true
+                b0 == 34 && b1 == 126 && b2 == 226 && b3 == 51 -> true
+                b0 == 104 && b1 == 18 && b2 == 48 && b3 == 115 -> true
+                b0 == 104 && b1 == 18 && b2 == 52 && b3 == 172 -> true
+                else -> false
+            }
         }
 
         private fun matchesAny(host: String, domains: Array<String>): Boolean {

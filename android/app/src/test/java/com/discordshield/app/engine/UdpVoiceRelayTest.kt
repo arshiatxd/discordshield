@@ -30,6 +30,18 @@ class UdpVoiceRelayTest {
     }
 
     @Test
+    fun dropsQuicOnlyForDiscordTargets() {
+        val quic = ByteArray(1200)
+        quic[0] = 0xC3.toByte()
+        assertTrue(UdpVoiceRelay.shouldDropQuic("discord.com", 443, quic))
+        assertTrue(UdpVoiceRelay.shouldDropQuic("gateway.discord.gg", 443, quic))
+        assertTrue(UdpVoiceRelay.shouldDropQuic("162.159.135.232", 443, quic))
+        assertFalse(UdpVoiceRelay.shouldDropQuic("www.google.com", 443, quic))
+        assertFalse(UdpVoiceRelay.shouldDropQuic("142.250.185.78", 443, quic))
+        assertFalse(UdpVoiceRelay.shouldDropQuic("discord.com", 50001, quic))
+    }
+
+    @Test
     fun roundTripsSocks5UdpHeader() {
         val addr = InetAddress.getByName("162.159.135.232")
         val header = UdpVoiceRelay.buildSocks5UdpHeader(addr, 50001)
@@ -39,5 +51,23 @@ class UdpVoiceRelayTest {
         assertEquals("162.159.135.232", parsed!!.dstHost)
         assertEquals(50001, parsed.dstPort)
         assertEquals(10, parsed.payloadOffset)
+    }
+
+    @Test
+    fun parsesDomainNameSocks5UdpHeader() {
+        val domain = "rotterdam123.discord.media".toByteArray(Charsets.US_ASCII)
+        val packet = ByteArray(4 + 1 + domain.size + 2 + 4)
+        packet[3] = 0x03
+        packet[4] = domain.size.toByte()
+        System.arraycopy(domain, 0, packet, 5, domain.size)
+        val portOff = 5 + domain.size
+        packet[portOff] = (50001 shr 8).toByte()
+        packet[portOff + 1] = (50001 and 0xFF).toByte()
+
+        val parsed = UdpVoiceRelay.parseSocks5UdpHeader(packet, packet.size)
+        assertNotNull(parsed)
+        assertEquals("rotterdam123.discord.media", parsed!!.dstHost)
+        assertEquals(50001, parsed.dstPort)
+        assertEquals(portOff + 2, parsed.payloadOffset)
     }
 }
