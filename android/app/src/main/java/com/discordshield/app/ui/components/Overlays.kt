@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -192,6 +193,7 @@ fun MenuOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
@@ -213,7 +215,7 @@ fun MenuOverlay(
                             animationSpec = tween(110)
                         ) + fadeOut(tween(100))
                     )
-                    .padding(top = 64.dp, end = 22.dp)
+                    .padding(top = 58.dp, end = 18.dp)
                     .width(236.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(ShieldColors.SurfaceDark)

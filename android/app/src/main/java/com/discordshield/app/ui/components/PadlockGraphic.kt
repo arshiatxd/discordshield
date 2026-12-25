@@ -184,110 +184,111 @@ fun PadlockGraphic(
 
         Canvas(modifier = Modifier.size(size)) {
             val unit = this.size.minDimension / 512f
-            val effectiveScale = unit * bodyPulse.value
-            scale(scaleX = effectiveScale, scaleY = effectiveScale, pivot = Offset(this.size.width / 2f, this.size.height * 0.55f)) {
-                val offsetX = (this.size.width / unit - 512f) / 2f
-                val offsetY = (this.size.height / unit - 512f) / 2f
-                translate(offsetX, offsetY) {
-                    translate(top = shackleLift) {
-                        rotate(degrees = shackleRotate, pivot = Offset(352f, 245f)) {
-                            drawPath(
-                                path = ShacklePath,
-                                color = Color(0x66000000),
-                                style = Stroke(width = 40f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                            drawPath(
-                                path = ShacklePath,
-                                brush = Brush.linearGradient(
-                                    0.0f to Color.White,
-                                    0.22f to Color(0xFFE2E8F0),
-                                    0.48f to Color(0xFF94A3B8),
-                                    0.72f to Color(0xFFF1F5F9),
-                                    1.0f to Color(0xFF64748B),
-                                    start = Offset(140f, 60f),
-                                    end = Offset(370f, 245f)
-                                ),
-                                style = Stroke(width = 38f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                            drawPath(
-                                path = ShackleHighlightPath,
-                                color = Color.White.copy(alpha = 0.72f),
-                                style = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                            drawRoundRect(
-                                color = Color(0xFF475569),
-                                topLeft = Offset(145f, 228f),
-                                size = Size(22f, 6f),
-                                cornerRadius = CornerRadius(2f, 2f)
-                            )
-                        }
-                    }
-
-                    drawOval(
-                        color = Color(0xEB141518),
-                        topLeft = Offset(140f, 227f),
-                        size = Size(40f, 16f)
-                    )
-                    drawOval(
-                        color = Color(0xEB141518),
-                        topLeft = Offset(332f, 227f),
-                        size = Size(40f, 16f)
-                    )
-
-                    drawRoundRect(
-                        color = Color(0x70000000),
-                        topLeft = Offset(106f, 224f),
-                        size = Size(300f, 240f),
-                        cornerRadius = CornerRadius(46f, 46f)
-                    )
-
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            0.0f to bodyStop0,
-                            0.45f to bodyStop1,
-                            1.0f to bodyStop2,
-                            start = Offset(106f, 215f),
-                            end = Offset(346f, 455f)
-                        ),
-                        topLeft = Offset(106f, 215f),
-                        size = Size(300f, 240f),
-                        cornerRadius = CornerRadius(46f, 46f)
-                    )
-                    drawRoundRect(
-                        color = borderColor,
-                        topLeft = Offset(106f, 215f),
-                        size = Size(300f, 240f),
-                        cornerRadius = CornerRadius(46f, 46f),
-                        style = Stroke(width = 2.2f)
-                    )
-
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            0.0f to Color(0x05FFFFFF),
-                            0.5f to Color(0x66FFFFFF),
-                            1.0f to Color(0x05FFFFFF),
-                            startX = 134f,
-                            endX = 378f
-                        ),
-                        topLeft = Offset(134f, 218f),
-                        size = Size(244f, 3f),
-                        cornerRadius = CornerRadius(1.5f, 1.5f)
-                    )
-
-                    scale(scaleX = emblemPulse.value, scaleY = emblemPulse.value, pivot = Offset(256f, 335f)) {
-                        translate(left = 181f, top = 270f) {
-                            scale(scaleX = 6.5f, scaleY = 6.5f, pivot = Offset.Zero) {
-                                drawPath(path = ClydePath, color = Color.White)
+            scale(scaleX = bodyPulse.value, scaleY = bodyPulse.value, pivot = Offset(this.size.width / 2f, this.size.height * 0.55f)) {
+                scale(scaleX = unit, scaleY = unit, pivot = Offset.Zero) {
+                    val offsetX = (this.size.width / unit - 512f) / 2f
+                    val offsetY = (this.size.height / unit - 512f) / 2f
+                    translate(offsetX, offsetY) {
+                        translate(top = shackleLift) {
+                            rotate(degrees = shackleRotate, pivot = Offset(352f, 245f)) {
+                                drawPath(
+                                    path = ShacklePath,
+                                    color = Color(0x66000000),
+                                    style = Stroke(width = 40f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                                drawPath(
+                                    path = ShacklePath,
+                                    brush = Brush.linearGradient(
+                                        0.0f to Color.White,
+                                        0.22f to Color(0xFFE2E8F0),
+                                        0.48f to Color(0xFF94A3B8),
+                                        0.72f to Color(0xFFF1F5F9),
+                                        1.0f to Color(0xFF64748B),
+                                        start = Offset(140f, 60f),
+                                        end = Offset(370f, 245f)
+                                    ),
+                                    style = Stroke(width = 38f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                                drawPath(
+                                    path = ShackleHighlightPath,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    style = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                                drawRoundRect(
+                                    color = Color(0xFF475569),
+                                    topLeft = Offset(145f, 228f),
+                                    size = Size(22f, 6f),
+                                    cornerRadius = CornerRadius(2f, 2f)
+                                )
                             }
                         }
-                    }
 
-                    drawCircle(
-                        color = keyholeColor.copy(alpha = 0.85f),
-                        radius = 4f,
-                        center = Offset(256f, 427f)
-                    )
-                    drawPath(path = KeyholeSlotPath, color = keyholeColor.copy(alpha = 0.85f))
+                        drawOval(
+                            color = Color(0xEB141518),
+                            topLeft = Offset(140f, 227f),
+                            size = Size(40f, 16f)
+                        )
+                        drawOval(
+                            color = Color(0xEB141518),
+                            topLeft = Offset(332f, 227f),
+                            size = Size(40f, 16f)
+                        )
+
+                        drawRoundRect(
+                            color = Color(0x70000000),
+                            topLeft = Offset(106f, 224f),
+                            size = Size(300f, 240f),
+                            cornerRadius = CornerRadius(46f, 46f)
+                        )
+
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                0.0f to bodyStop0,
+                                0.45f to bodyStop1,
+                                1.0f to bodyStop2,
+                                start = Offset(106f, 215f),
+                                end = Offset(346f, 455f)
+                            ),
+                            topLeft = Offset(106f, 215f),
+                            size = Size(300f, 240f),
+                            cornerRadius = CornerRadius(46f, 46f)
+                        )
+                        drawRoundRect(
+                            color = borderColor,
+                            topLeft = Offset(106f, 215f),
+                            size = Size(300f, 240f),
+                            cornerRadius = CornerRadius(46f, 46f),
+                            style = Stroke(width = 2.2f)
+                        )
+
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                0.0f to Color(0x05FFFFFF),
+                                0.5f to Color(0x66FFFFFF),
+                                1.0f to Color(0x05FFFFFF),
+                                startX = 134f,
+                                endX = 378f
+                            ),
+                            topLeft = Offset(134f, 218f),
+                            size = Size(244f, 3f),
+                            cornerRadius = CornerRadius(1.5f, 1.5f)
+                        )
+
+                        scale(scaleX = emblemPulse.value, scaleY = emblemPulse.value, pivot = Offset(256f, 335f)) {
+                            translate(left = 181f, top = 270f) {
+                                scale(scaleX = 6.5f, scaleY = 6.5f, pivot = Offset.Zero) {
+                                    drawPath(path = ClydePath, color = Color.White)
+                                }
+                            }
+                        }
+
+                        drawCircle(
+                            color = keyholeColor.copy(alpha = 0.85f),
+                            radius = 4f,
+                            center = Offset(256f, 427f)
+                        )
+                        drawPath(path = KeyholeSlotPath, color = keyholeColor.copy(alpha = 0.85f))
+                    }
                 }
             }
         }

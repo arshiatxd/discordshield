@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -273,18 +274,16 @@ fun MainScreen(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        0.0f to Color(0x1E5865F2),
-                        1.0f to Color.Transparent,
-                        center = Offset(500f, 350f),
-                        radius = 900f
-                    )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    0.0f to Color(0x1E5865F2),
+                    1.0f to Color.Transparent,
+                    center = Offset(size.width * 0.5f, size.height * 0.30f),
+                    radius = size.maxDimension * 0.55f
                 )
-        )
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -350,6 +349,7 @@ fun MainScreen(
 
                 Box(
                     modifier = Modifier
+                        .offset(x = 8.dp)
                         .size(34.dp)
                         .graphicsLayer {
                             scaleX = menuScale
@@ -391,7 +391,8 @@ fun MainScreen(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(bottom = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -405,6 +406,8 @@ fun MainScreen(
 
                 AnimatedContent(
                     targetState = uiState.statusText,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                     transitionSpec = {
                         (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 6 }) togetherWith fadeOut(tween(110))
                     },
@@ -423,6 +426,8 @@ fun MainScreen(
 
                 AnimatedContent(
                     targetState = subText,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                     transitionSpec = {
                         (fadeIn(tween(170)) + slideInVertically(tween(170)) { it / 5 }) togetherWith fadeOut(tween(100))
                     },
@@ -490,7 +495,7 @@ fun MainScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(11.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier
@@ -530,7 +535,7 @@ fun MainScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(26.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier.width(232.dp),
@@ -564,6 +569,7 @@ fun MainScreen(
                     ) {
                         AnimatedContent(
                             targetState = uiState.buttonText,
+                            contentAlignment = Alignment.Center,
                             transitionSpec = {
                                 (fadeIn(tween(160)) + slideInVertically(tween(160)) { it / 6 }) togetherWith
                                     (fadeOut(tween(100)) + slideOutVertically(tween(100)) { -it / 6 })
@@ -650,6 +656,7 @@ fun MainScreen(
                 Spacer(modifier = Modifier.width(4.dp))
                 AnimatedContent(
                     targetState = showGitHubLabel,
+                    contentAlignment = Alignment.Center,
                     transitionSpec = {
                         fadeIn(tween(150)) togetherWith fadeOut(tween(120))
                     },
