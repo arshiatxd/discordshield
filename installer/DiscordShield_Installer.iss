@@ -1,6 +1,6 @@
 #define MyAppName "Discord Shield"
 #ifndef MyAppVersion
-#define MyAppVersion "2.0.1"
+#define MyAppVersion "2.0.2"
 #endif
 #define MyAppPublisher "Discord Shield Contributors"
 #define MyAppURL "https://github.com/arshiatxd/discordshield"
