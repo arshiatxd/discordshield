@@ -22,8 +22,9 @@ class UpdateService(private val currentVersion: String) {
     suspend fun checkForUpdate(): UpdateInfo? = withContext(Dispatchers.IO) {
         try {
             val conn = URL(LATEST_RELEASE_URL).openConnection() as HttpURLConnection
-            conn.connectTimeout = 7000
-            conn.readTimeout = 9000
+            conn.connectTimeout = 4500
+            conn.readTimeout = 6000
+            conn.useCaches = false
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             conn.setRequestProperty("User-Agent", "DiscordShield-Android/$currentVersion")
@@ -173,7 +174,13 @@ class UpdateService(private val currentVersion: String) {
         private fun summarizeNotes(body: String): String {
             if (body.isBlank()) return ""
             val lines = body.replace("\r", "").split('\n')
-                .map { it.trim().trimStart('#', '*', '-', '>', ' ').replace("**", "").replace("`", "").trim() }
+                .map { it.trim() }
+                .filter { line ->
+                    line.isNotEmpty() &&
+                        !line.startsWith('#') &&
+                        !line.all { it == '-' || it == '=' || it == ' ' }
+                }
+                .map { it.trimStart('*', '-', '>', ' ').replace("**", "").replace("`", "").trim() }
                 .filter { it.isNotEmpty() }
                 .take(5)
                 .map { "\u2022 $it" }

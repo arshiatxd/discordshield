@@ -75,7 +75,7 @@ class DiscordShieldVpnService : VpnService() {
             val customOn = prefs.customProxyEnabled && prefs.customProxyUri.isNotBlank()
             it.copy(
                 selectedRegionCode = reg.code,
-                splitTunnelEnabled = prefs.splitTunnelEnabled,
+                splitTunnelEnabled = true,
                 subStatusText = if (it.phase == ConnectionPhase.DISCONNECTED) {
                     if (customOn) "Ready for Custom Proxy" else "Ready for ${reg.shortName}"
                 } else {
@@ -89,9 +89,9 @@ class DiscordShieldVpnService : VpnService() {
         when (intent?.action) {
             ACTION_CONNECT -> {
                 val regionCode = intent.getStringExtra(EXTRA_REGION) ?: prefs.selectedRegionCode
-                val splitTunnel = intent.getBooleanExtra(EXTRA_SPLIT_TUNNEL, prefs.splitTunnelEnabled)
+                val splitTunnel = true
                 prefs.selectedRegionCode = regionCode
-                prefs.splitTunnelEnabled = splitTunnel
+                prefs.splitTunnelEnabled = true
                 startForegroundWithNotification("Connecting...", "Initializing bypass engine", includeDisconnect = true)
                 beginConnect(regionCode, splitTunnel)
             }

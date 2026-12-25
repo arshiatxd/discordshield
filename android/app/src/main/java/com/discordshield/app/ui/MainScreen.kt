@@ -1,19 +1,31 @@
 package com.discordshield.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +34,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -32,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +61,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,11 +84,14 @@ import com.discordshield.app.ui.components.RegionDropdownOverlay
 import com.discordshield.app.ui.components.RegionFlag
 import com.discordshield.app.ui.components.UpdateModalOverlay
 import com.discordshield.app.ui.theme.ShieldColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainScreen(
     uiState: TunnelUiState,
     updateInfo: UpdateInfo?,
+    showUpdateModal: Boolean,
     updateDownloading: Boolean,
     updateProgress: Float,
     updateStatusText: String,
@@ -95,7 +111,6 @@ fun MainScreen(
     onConnectClick: () -> Unit,
     onCancelClick: () -> Unit,
     onRegionSelected: (RegionOption) -> Unit,
-    onSplitTunnelChanged: (Boolean) -> Unit,
     onCustomProxyEnabledChange: (Boolean) -> Unit,
     onCustomProxyUriChange: (String) -> Unit,
     onCustomProxyPaste: () -> Unit,
@@ -106,7 +121,8 @@ fun MainScreen(
     onCopyDiagnostics: () -> Unit,
     onOpenGitHub: () -> Unit,
     onUpdateLater: () -> Unit,
-    onUpdateNow: () -> Unit
+    onUpdateNow: () -> Unit,
+    onUpdateFromMenu: () -> Unit
 ) {
     val isConnected = uiState.phase == ConnectionPhase.CONNECTED
     val isConnecting = uiState.phase == ConnectionPhase.CONNECTING
@@ -118,15 +134,30 @@ fun MainScreen(
     var showPrivacy by remember { mutableStateOf(false) }
     var showGitHubLabel by remember { mutableStateOf(false) }
 
+    val entranceAlpha = remember { Animatable(0f) }
+    val entranceScale = remember { Animatable(0.96f) }
+
+    LaunchedEffect(Unit) {
+        launch { entranceAlpha.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
+        launch { entranceScale.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 360f)) }
+    }
+
+    LaunchedEffect(showGitHubLabel) {
+        if (showGitHubLabel) {
+            delay(3500L)
+            showGitHubLabel = false
+        }
+    }
+
     BackHandler(
-        enabled = showCustomProxy || showPrivacy || showRegionDropdown || showMenu || (updateInfo != null && !updateDownloading)
+        enabled = showCustomProxy || showPrivacy || showRegionDropdown || showMenu || (showUpdateModal && !updateDownloading)
     ) {
         when {
             showCustomProxy -> if (!customProxyTesting) onShowCustomProxyChange(false)
             showPrivacy -> showPrivacy = false
             showRegionDropdown -> showRegionDropdown = false
             showMenu -> showMenu = false
-            updateInfo != null && !updateDownloading -> onUpdateLater()
+            showUpdateModal && !updateDownloading -> onUpdateLater()
         }
     }
 
@@ -164,16 +195,55 @@ fun MainScreen(
         animationSpec = tween(240),
         label = "buttonColor"
     )
-    val pillAlpha by animateFloatAsState(
+    val pillProgress by animateFloatAsState(
         targetValue = if (uiState.pillVisible) 1f else 0f,
-        animationSpec = tween(200),
-        label = "pillAlpha"
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "pillProgress"
     )
     val chevronAngle by animateFloatAsState(
         targetValue = if (showRegionDropdown) 180f else 0f,
-        animationSpec = tween(220),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
         label = "chevronAngle"
     )
+    val selectorBorderColor by animateColorAsState(
+        targetValue = if (showRegionDropdown) ShieldColors.Blurple else ShieldColors.SurfaceBorder,
+        animationSpec = tween(180),
+        label = "selectorBorder"
+    )
+
+    val connectInteraction = remember { MutableInteractionSource() }
+    val connectPressed by connectInteraction.collectIsPressedAsState()
+    val connectScale by animateFloatAsState(
+        targetValue = if (connectPressed && (!uiState.isBusy || isConnected)) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 680f),
+        label = "connectScale"
+    )
+
+    val menuInteraction = remember { MutableInteractionSource() }
+    val menuPressed by menuInteraction.collectIsPressedAsState()
+    val menuScale by animateFloatAsState(
+        targetValue = if (menuPressed) 0.9f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 700f),
+        label = "menuScale"
+    )
+
+    val selectorInteraction = remember { MutableInteractionSource() }
+    val selectorPressed by selectorInteraction.collectIsPressedAsState()
+    val selectorScale by animateFloatAsState(
+        targetValue = if (selectorPressed && !isConnected && !isConnecting) 0.98f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 640f),
+        label = "selectorScale"
+    )
+
+    val cancelInteraction = remember { MutableInteractionSource() }
+    val cancelPressed by cancelInteraction.collectIsPressedAsState()
+    val cancelScale by animateFloatAsState(
+        targetValue = if (cancelPressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 700f),
+        label = "cancelScale"
+    )
+
+    val subText = if (copiedNotice) "Diagnostics copied to clipboard" else uiState.subStatusText
 
     Box(
         modifier = Modifier
@@ -191,7 +261,7 @@ fun MainScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(purpleAlpha)
+                    .graphicsLayer { alpha = purpleAlpha }
                     .background(
                         Brush.linearGradient(
                             0.0f to ShieldColors.BlurpleDark,
@@ -220,7 +290,12 @@ fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 22.dp, vertical = 12.dp),
+                .padding(horizontal = 22.dp, vertical = 12.dp)
+                .graphicsLayer {
+                    alpha = entranceAlpha.value
+                    scaleX = entranceScale.value
+                    scaleY = entranceScale.value
+                },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -245,8 +320,8 @@ fun MainScreen(
 
                 AnimatedVisibility(
                     visible = isConnected,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(140))
+                    enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.86f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f)),
+                    exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.86f, animationSpec = tween(140))
                 ) {
                     Row(
                         modifier = Modifier
@@ -276,8 +351,17 @@ fun MainScreen(
                 Box(
                     modifier = Modifier
                         .size(34.dp)
+                        .graphicsLayer {
+                            scaleX = menuScale
+                            scaleY = menuScale
+                        }
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { showMenu = !showMenu },
+                        .background(if (menuPressed) ShieldColors.SurfaceHover else Color.Transparent)
+                        .clickable(
+                            interactionSource = menuInteraction,
+                            indication = null,
+                            onClick = { showMenu = !showMenu }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.8.dp)) {
@@ -290,6 +374,17 @@ fun MainScreen(
                             )
                         }
                     }
+                    if (updateInfo != null && !showUpdateModal) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 6.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(ShieldColors.Blurple)
+                                .border(1.dp, ShieldColors.SurfaceDark, CircleShape)
+                        )
+                    }
                 }
             }
 
@@ -300,29 +395,49 @@ fun MainScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                PadlockGraphic(connected = isConnected, size = 152.dp)
+                PadlockGraphic(
+                    connected = isConnected,
+                    connecting = isConnecting,
+                    size = 152.dp
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Text(
-                    text = uiState.statusText,
-                    color = statusColor,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
+                AnimatedContent(
+                    targetState = uiState.statusText,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 6 }) togetherWith fadeOut(tween(110))
+                    },
+                    label = "statusText"
+                ) { label ->
+                    Text(
+                        text = label,
+                        color = statusColor,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Text(
-                    text = if (copiedNotice) "Diagnostics copied to clipboard" else uiState.subStatusText,
-                    color = subColor,
-                    fontSize = 12.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 286.dp)
-                )
+                AnimatedContent(
+                    targetState = subText,
+                    transitionSpec = {
+                        (fadeIn(tween(170)) + slideInVertically(tween(170)) { it / 5 }) togetherWith fadeOut(tween(100))
+                    },
+                    label = "subStatusText"
+                ) { text ->
+                    Text(
+                        text = text,
+                        color = subColor,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 286.dp)
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -331,15 +446,20 @@ fun MainScreen(
                     modifier = Modifier
                         .width(252.dp)
                         .height(40.dp)
+                        .graphicsLayer {
+                            scaleX = selectorScale
+                            scaleY = selectorScale
+                        }
                         .alpha(if (selectorEnabled) 1f else 0.55f)
                         .clip(RoundedCornerShape(20.dp))
                         .background(ShieldColors.SurfaceDark)
-                        .border(
-                            1.dp,
-                            if (showRegionDropdown) ShieldColors.Blurple else ShieldColors.SurfaceBorder,
-                            RoundedCornerShape(20.dp)
+                        .border(1.dp, selectorBorderColor, RoundedCornerShape(20.dp))
+                        .clickable(
+                            enabled = selectorEnabled,
+                            interactionSource = selectorInteraction,
+                            indication = null,
+                            onClick = { showRegionDropdown = true }
                         )
-                        .clickable(enabled = selectorEnabled) { showRegionDropdown = true }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -374,7 +494,12 @@ fun MainScreen(
 
                 Row(
                     modifier = Modifier
-                        .alpha(pillAlpha)
+                        .graphicsLayer {
+                            alpha = pillProgress
+                            val s = 0.90f + 0.10f * pillProgress
+                            scaleX = s
+                            scaleY = s
+                        }
                         .height(26.dp)
                         .clip(RoundedCornerShape(13.dp))
                         .background(ShieldColors.PillBg)
@@ -416,6 +541,10 @@ fun MainScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(46.dp)
+                            .graphicsLayer {
+                                scaleX = connectScale
+                                scaleY = connectScale
+                            }
                             .shadow(
                                 elevation = 12.dp,
                                 shape = RoundedCornerShape(23.dp),
@@ -425,27 +554,54 @@ fun MainScreen(
                             .clip(RoundedCornerShape(23.dp))
                             .background(buttonColor)
                             .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(23.dp))
-                            .clickable(enabled = !uiState.isBusy || isConnected, onClick = onConnectClick),
+                            .clickable(
+                                enabled = !uiState.isBusy || isConnected,
+                                interactionSource = connectInteraction,
+                                indication = null,
+                                onClick = onConnectClick
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = uiState.buttonText,
-                            color = Color.White,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        AnimatedContent(
+                            targetState = uiState.buttonText,
+                            transitionSpec = {
+                                (fadeIn(tween(160)) + slideInVertically(tween(160)) { it / 6 }) togetherWith
+                                    (fadeOut(tween(100)) + slideOutVertically(tween(100)) { -it / 6 })
+                            },
+                            label = "buttonText"
+                        ) { btnLabel ->
+                            Text(
+                                text = btnLabel,
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
 
-                    AnimatedVisibility(visible = uiState.canCancel) {
+                    AnimatedVisibility(
+                        visible = uiState.canCancel,
+                        enter = expandHorizontally(spring(dampingRatio = 0.78f, stiffness = 460f)) +
+                            fadeIn(tween(180)) + scaleIn(initialScale = 0.75f, animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f)),
+                        exit = shrinkHorizontally(tween(180)) + fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120))
+                    ) {
                         Row {
                             Spacer(modifier = Modifier.width(8.dp))
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
+                                    .graphicsLayer {
+                                        scaleX = cancelScale
+                                        scaleY = cancelScale
+                                    }
                                     .clip(CircleShape)
                                     .background(Color(0x1FEF4444))
                                     .border(1.dp, Color(0x66EF4444), CircleShape)
-                                    .clickable(onClick = onCancelClick),
+                                    .clickable(
+                                        interactionSource = cancelInteraction,
+                                        indication = null,
+                                        onClick = onCancelClick
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Canvas(modifier = Modifier.size(10.dp)) {
@@ -471,167 +627,117 @@ fun MainScreen(
 
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(ShieldColors.SurfaceCard)
-                    .border(1.dp, ShieldColors.SurfaceCardBorder, RoundedCornerShape(24.dp))
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShieldToggleSwitch(
-                    checked = uiState.splitTunnelEnabled,
-                    onCheckedChange = { if (!isConnected && !isConnecting) onSplitTunnelChanged(it) }
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "Discord & browsers only",
-                    color = ShieldColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (showGitHubLabel) ShieldColors.SelectedTint else Color.Transparent)
-                        .clickable {
-                            if (showGitHubLabel) {
-                                onOpenGitHub()
-                            } else {
-                                showGitHubLabel = true
-                            }
+                    .padding(top = 4.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (showGitHubLabel) ShieldColors.SelectedTint else Color.Transparent)
+                    .clickable {
+                        if (showGitHubLabel) {
+                            onOpenGitHub()
+                        } else {
+                            showGitHubLabel = true
                         }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "\u00A9",
+                    color = if (showGitHubLabel) ShieldColors.BlurpleLight else ShieldColors.TextFooter,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                AnimatedContent(
+                    targetState = showGitHubLabel,
+                    transitionSpec = {
+                        fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                    },
+                    label = "footerLabel"
+                ) { gh ->
                     Text(
-                        text = "\u00A9",
-                        color = if (showGitHubLabel) ShieldColors.BlurpleLight else ShieldColors.TextFooter,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = if (showGitHubLabel) "GitHub" else "v${BuildConfig.VERSION_NAME}",
-                        color = if (showGitHubLabel) ShieldColors.BlurpleLight else ShieldColors.TextFooter,
-                        fontSize = 11.sp,
+                        text = if (gh) "GitHub" else "v${BuildConfig.VERSION_NAME}",
+                        color = if (gh) ShieldColors.BlurpleLight else ShieldColors.TextFooter,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
 
-        if (showRegionDropdown) {
-            RegionDropdownOverlay(
-                regions = RegionCatalog.all,
-                selectedCode = uiState.selectedRegionCode,
-                onSelect = { region ->
-                    onRegionSelected(region)
-                    showRegionDropdown = false
-                },
-                onDismiss = { showRegionDropdown = false }
-            )
-        }
+        RegionDropdownOverlay(
+            visible = showRegionDropdown,
+            regions = RegionCatalog.all,
+            selectedCode = uiState.selectedRegionCode,
+            onSelect = { region ->
+                onRegionSelected(region)
+                showRegionDropdown = false
+            },
+            onDismiss = { showRegionDropdown = false }
+        )
 
-        if (showMenu) {
-            MenuOverlay(
-                onOpenCustomProxy = {
-                    showMenu = false
-                    onCustomProxyOpened()
-                    onShowCustomProxyChange(true)
-                },
-                onCopyDiagnostics = {
-                    showMenu = false
-                    onCopyDiagnostics()
-                },
-                onOpenPrivacy = {
-                    showMenu = false
-                    showPrivacy = true
-                },
-                onDismiss = { showMenu = false }
-            )
-        }
+        MenuOverlay(
+            visible = showMenu,
+            availableUpdateVersion = updateInfo?.version,
+            onUpdateAndRestart = {
+                showMenu = false
+                onUpdateFromMenu()
+            },
+            onOpenCustomProxy = {
+                showMenu = false
+                onCustomProxyOpened()
+                onShowCustomProxyChange(true)
+            },
+            onCopyDiagnostics = {
+                showMenu = false
+                onCopyDiagnostics()
+            },
+            onOpenPrivacy = {
+                showMenu = false
+                showPrivacy = true
+            },
+            onDismiss = { showMenu = false }
+        )
 
-        if (showCustomProxy) {
-            CustomProxyModalOverlay(
-                enabled = customProxyEnabled,
-                uriText = customProxyUri,
-                testing = customProxyTesting,
-                statusText = customProxyStatus,
-                statusSuccess = customProxyStatusOk,
-                importedEntries = importedEntries,
-                importedIndex = importedIndex,
-                onEnabledChange = onCustomProxyEnabledChange,
-                onUriChange = onCustomProxyUriChange,
-                onImportFile = onCustomProxyImportFile,
-                onImportedSelect = onImportedSelect,
-                onPaste = onCustomProxyPaste,
-                onClear = onCustomProxyClear,
-                onTest = onCustomProxyTest,
-                onSave = {
-                    onCustomProxySave()
-                    onShowCustomProxyChange(false)
-                },
-                onClose = { onShowCustomProxyChange(false) }
-            )
-        }
+        CustomProxyModalOverlay(
+            visible = showCustomProxy,
+            enabled = customProxyEnabled,
+            uriText = customProxyUri,
+            testing = customProxyTesting,
+            statusText = customProxyStatus,
+            statusSuccess = customProxyStatusOk,
+            importedEntries = importedEntries,
+            importedIndex = importedIndex,
+            onEnabledChange = onCustomProxyEnabledChange,
+            onUriChange = onCustomProxyUriChange,
+            onImportFile = onCustomProxyImportFile,
+            onImportedSelect = onImportedSelect,
+            onPaste = onCustomProxyPaste,
+            onClear = onCustomProxyClear,
+            onTest = onCustomProxyTest,
+            onSave = {
+                onCustomProxySave()
+                onShowCustomProxyChange(false)
+            },
+            onClose = { onShowCustomProxyChange(false) }
+        )
 
-        if (showPrivacy) {
-            PrivacyModalOverlay(
-                onOpenGitHub = onOpenGitHub,
-                onClose = { showPrivacy = false }
-            )
-        }
+        PrivacyModalOverlay(
+            visible = showPrivacy,
+            onOpenGitHub = onOpenGitHub,
+            onClose = { showPrivacy = false }
+        )
 
-        if (updateInfo != null) {
-            UpdateModalOverlay(
-                info = updateInfo,
-                currentVersion = BuildConfig.VERSION_NAME,
-                downloading = updateDownloading,
-                progress = updateProgress,
-                statusText = updateStatusText,
-                primaryLabel = updatePrimaryLabel,
-                onLater = onUpdateLater,
-                onUpdate = onUpdateNow
-            )
-        }
-    }
-}
-
-@Composable
-private fun ShieldToggleSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) ShieldColors.SuccessGreen else ShieldColors.TrackOff,
-        animationSpec = tween(200),
-        label = "trackColor"
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 19.dp else 3.dp,
-        animationSpec = tween(220, easing = FastOutSlowInEasing),
-        label = "thumbOffset"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(width = 38.dp, height = 22.dp)
-            .clip(RoundedCornerShape(11.dp))
-            .background(trackColor)
-            .clickable { onCheckedChange(!checked) },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(Color.White)
+        UpdateModalOverlay(
+            visible = showUpdateModal,
+            info = updateInfo,
+            currentVersion = BuildConfig.VERSION_NAME,
+            downloading = updateDownloading,
+            progress = updateProgress,
+            statusText = updateStatusText,
+            primaryLabel = updatePrimaryLabel,
+            onLater = onUpdateLater,
+            onUpdate = onUpdateNow
         )
     }
 }

@@ -22,7 +22,7 @@ class UpdateServiceTest {
               "tag_name": "2.1.0",
               "draft": false,
               "prerelease": false,
-              "body": "- Fixed voice\n- Added feature",
+              "body": "## Discord Shield v2.1.0\n### What's New\n- Fixed voice\n- Added feature",
               "assets": [
                 {
                   "name": "Discord.Shield.Setup.exe",
@@ -42,6 +42,9 @@ class UpdateServiceTest {
         assertNotNull(info)
         assertEquals("2.1.0", info!!.version)
         assertTrue(info.downloadUrl.endsWith(".apk"))
+        assertTrue(!info.notes.contains("What's New"))
+        assertTrue(!info.notes.contains("Discord Shield v2.1.0"))
+        assertTrue(info.notes.contains("Fixed voice"))
         assertNull(UpdateService.parseRelease(json, "2.1.0"))
     }
 }

@@ -22,38 +22,86 @@ namespace DiscordTunnel
         private CancellationTokenSource? _downloadCts;
         private volatile bool _updateDownloading;
         private bool _updatePrompted;
+        private bool _updateCheckInFlight;
         private bool _installerLaunched;
         private int _updateModalVersion;
+        private System.Windows.Forms.ToolStripMenuItem? _trayUpdateItem;
 
-        private async Task CheckForUpdatesAsync()
+        private async Task CheckForUpdatesAsync(bool showPrompt = true)
         {
-            UpdateService.CleanupStaleDownloads(TimeSpan.Zero);
+            if (_updateCheckInFlight || _pendingUpdate != null || _shutdownComplete) return;
+            _updateCheckInFlight = true;
+
             _updateService ??= new UpdateService(AppVersion);
             _updateCts ??= new CancellationTokenSource();
             var token = _updateCts.Token;
 
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(90), token).ConfigureAwait(false);
-                    if (!_updateDownloading) UpdateService.CleanupStaleDownloads(TimeSpan.FromSeconds(60));
-                }
-                catch (OperationCanceledException) { }
-            });
+            _ = Task.Run(() => UpdateService.CleanupStaleDownloads(TimeSpan.FromSeconds(60)));
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(2.5), token);
                 var info = await _updateService.CheckAsync(token);
-                if (info == null || _shutdownComplete || _updatePrompted) return;
+                if (info == null || _shutdownComplete) return;
 
                 _pendingUpdate = info;
+                string version = info.Version.ToString(3);
+                UpdateMenuItemText.Text = $"Update & Restart (v{version})";
+                UpdateMenuItem.Visibility = Visibility.Visible;
+                MenuUpdateDot.Visibility = Visibility.Visible;
+                EnsureTrayUpdateMenuItem(version);
+
+                if (!showPrompt || _updatePrompted) return;
+                if (!IsLoaded)
+                {
+                    await Task.Delay(350, token);
+                }
+                if (_shutdownComplete || _updatePrompted) return;
+
                 _updatePrompted = true;
                 ShowUpdate(info);
             }
             catch (OperationCanceledException) { }
             catch (ObjectDisposedException) { }
+            finally
+            {
+                _updateCheckInFlight = false;
+            }
+        }
+
+        private void EnsureTrayUpdateMenuItem(string version)
+        {
+            if (_trayIcon?.ContextMenuStrip == null) return;
+            string label = $"Update & Restart (v{version})";
+            if (_trayUpdateItem != null)
+            {
+                _trayUpdateItem.Text = label;
+                _trayUpdateItem.Visible = true;
+                return;
+            }
+
+            _trayUpdateItem = new System.Windows.Forms.ToolStripMenuItem(label, null, (_, _) =>
+                Dispatcher.Invoke(() =>
+                {
+                    RestoreWindow();
+                    TriggerUpdateAndRestart();
+                }));
+            _trayIcon.ContextMenuStrip.Items.Insert(0, _trayUpdateItem);
+        }
+
+        private void UpdateMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            ClosePanel();
+            TriggerUpdateAndRestart();
+        }
+
+        private void TriggerUpdateAndRestart()
+        {
+            if (_pendingUpdate == null) return;
+            ShowUpdate(_pendingUpdate);
+            if (!_updateDownloading)
+            {
+                _ = BeginUpdateDownloadAsync();
+            }
         }
 
         private void ShowUpdate(UpdateInfo info)
@@ -104,7 +152,9 @@ namespace DiscordTunnel
             UpdateStatus.Visibility = string.IsNullOrEmpty(status) ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        private async void UpdateNowBtn_Click(object sender, RoutedEventArgs e)
+        private void UpdateNowBtn_Click(object sender, RoutedEventArgs e) => _ = BeginUpdateDownloadAsync();
+
+        private async Task BeginUpdateDownloadAsync()
         {
             if (_updateDownloading || _pendingUpdate == null || _updateService == null || _updateCts == null) return;
 

@@ -116,6 +116,7 @@ namespace DiscordTunnel
 
             InitializeCoreEngine();
             SetupSystemTray();
+            _ = CheckForUpdatesAsync();
             Task.Run(() =>
             {
                 SystemUtilities.CleanupLegacyArtifacts();
@@ -125,8 +126,8 @@ namespace DiscordTunnel
             Closing += MainWindow_Closing;
             Loaded += (_, _) =>
             {
+                UpdateRootClip();
                 PlayEntrance();
-                _ = CheckForUpdatesAsync();
                 if (!string.IsNullOrWhiteSpace(_pendingImportArg))
                 {
                     string pending = _pendingImportArg;
@@ -1063,6 +1064,7 @@ namespace DiscordTunnel
                         SystemUtilities.EnableBrowserProxy();
                         SetUiState(true, customResult.LatencyMs, _activeProfileName);
                         StartBackgroundPing();
+                        if (_pendingUpdate == null) _ = CheckForUpdatesAsync();
                     }
                     else
                     {
@@ -1207,6 +1209,7 @@ namespace DiscordTunnel
                         SetPill(true, $"{_activeProfileName}  \u2022  Proxy mode (driver busy)");
                     }
                     StartBackgroundPing();
+                    if (_pendingUpdate == null) _ = CheckForUpdatesAsync();
                 }
                 else
                 {

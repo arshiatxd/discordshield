@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,11 +30,13 @@ public sealed class UpdateService : IDisposable
         _currentVersion = ParseVersion(currentVersion) ?? new Version(0, 0, 0);
         var handler = new SocketsHttpHandler
         {
-            ConnectTimeout = TimeSpan.FromSeconds(6),
+            ConnectTimeout = TimeSpan.FromSeconds(4),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             AutomaticDecompression = DecompressionMethods.All,
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 5,
-            UseProxy = false
+            UseProxy = false,
+            ConnectCallback = ConnectPreferringIpv4Async
         };
         _client = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
         _client.DefaultRequestHeaders.UserAgent.ParseAdd($"DiscordShield/{_currentVersion.ToString(3)}");
@@ -48,7 +51,7 @@ public sealed class UpdateService : IDisposable
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            cts.CancelAfter(TimeSpan.FromSeconds(10));
+            cts.CancelAfter(TimeSpan.FromSeconds(6));
 
             using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -219,7 +222,9 @@ public sealed class UpdateService : IDisposable
         var lines = new List<string>();
         foreach (string raw in body.Replace("\r", string.Empty).Split('\n'))
         {
-            string line = raw.Trim().TrimStart('#', '*', '-', '>', ' ').Replace("**", string.Empty).Replace("`", string.Empty).Trim();
+            string trimmed = raw.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.All(c => c == '-' || c == '=' || c == ' ')) continue;
+            string line = trimmed.TrimStart('*', '-', '>', ' ').Replace("**", string.Empty).Replace("`", string.Empty).Trim();
             if (line.Length == 0) continue;
 
             lines.Add("\u2022 " + line);
@@ -228,6 +233,35 @@ public sealed class UpdateService : IDisposable
 
         string joined = string.Join("\n", lines);
         return joined.Length <= MaxNoteLength ? joined : joined[..MaxNoteLength].TrimEnd() + "\u2026";
+    }
+
+    private static async ValueTask<Stream> ConnectPreferringIpv4Async(SocketsHttpConnectionContext context, CancellationToken token)
+    {
+        IPAddress[] addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token).ConfigureAwait(false);
+        IPAddress[] ordered = addresses
+            .OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
+            .ToArray();
+
+        Exception? lastError = null;
+        foreach (IPAddress address in ordered)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(2.5));
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, attemptCts.Token).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+            {
+                socket.Dispose();
+                if (token.IsCancellationRequested) throw;
+                lastError = ex;
+            }
+        }
+
+        throw lastError ?? new SocketException((int)SocketError.HostNotFound);
     }
 
     private static bool HasExecutableHeader(string path)

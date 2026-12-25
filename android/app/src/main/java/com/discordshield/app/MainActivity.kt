@@ -50,7 +50,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var prefs: PreferencesStore
     private val updateService = UpdateService(BuildConfig.VERSION_NAME)
 
-    private var pendingUpdate by mutableStateOf<UpdateInfo?>(null)
+    private var availableUpdate by mutableStateOf<UpdateInfo?>(null)
+    private var showUpdateModal by mutableStateOf(false)
     private var updateDownloading by mutableStateOf(false)
     private var updateProgress by mutableFloatStateOf(0f)
     private var updateStatusText by mutableStateOf("")
@@ -103,18 +104,20 @@ class MainActivity : ComponentActivity() {
             prefs.selectedRegionCode,
             customProxyActive = customProxyEnabled && customProxyUri.isNotBlank()
         )
-        DiscordShieldVpnService.updateSplitTunnel(prefs.splitTunnelEnabled)
+        DiscordShieldVpnService.updateSplitTunnel(true)
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
 
-        UpdateService.cleanupStaleDownloads(this, minAgeMs = 60_000L)
+        lifecycleScope.launch(Dispatchers.IO) {
+            UpdateService.cleanupStaleDownloads(this@MainActivity, minAgeMs = 60_000L)
+        }
         lifecycleScope.launch {
-            delay(2000L)
             val info = updateService.checkForUpdate()
             if (info != null) {
-                pendingUpdate = info
+                availableUpdate = info
+                showUpdateModal = true
                 updatePrimaryLabel = "Update"
                 updateStatusText = ""
             }
@@ -125,7 +128,8 @@ class MainActivity : ComponentActivity() {
 
             MainScreen(
                 uiState = uiState,
-                updateInfo = pendingUpdate,
+                updateInfo = availableUpdate,
+                showUpdateModal = showUpdateModal,
                 updateDownloading = updateDownloading,
                 updateProgress = updateProgress,
                 updateStatusText = updateStatusText,
@@ -168,10 +172,6 @@ class MainActivity : ComponentActivity() {
                         region.code,
                         customProxyActive = prefs.customProxyEnabled && prefs.customProxyUri.isNotBlank()
                     )
-                },
-                onSplitTunnelChanged = { enabled ->
-                    prefs.splitTunnelEnabled = enabled
-                    DiscordShieldVpnService.updateSplitTunnel(enabled)
                 },
                 onCustomProxyEnabledChange = { customProxyEnabled = it },
                 onCustomProxyUriChange = {
@@ -252,12 +252,19 @@ class MainActivity : ComponentActivity() {
                         updatePrimaryLabel = "Update"
                         updateStatusText = "Download cancelled."
                     } else {
-                        pendingUpdate = null
+                        showUpdateModal = false
                     }
                 },
                 onUpdateNow = {
-                    val info = pendingUpdate ?: return@MainScreen
+                    val info = availableUpdate ?: return@MainScreen
                     startUpdateDownload(info)
+                },
+                onUpdateFromMenu = {
+                    val info = availableUpdate ?: return@MainScreen
+                    showUpdateModal = true
+                    if (!updateDownloading) {
+                        startUpdateDownload(info)
+                    }
                 }
             )
         }
@@ -395,7 +402,7 @@ class MainActivity : ComponentActivity() {
         val intent = Intent(this, DiscordShieldVpnService::class.java).apply {
             action = DiscordShieldVpnService.ACTION_CONNECT
             putExtra(DiscordShieldVpnService.EXTRA_REGION, prefs.selectedRegionCode)
-            putExtra(DiscordShieldVpnService.EXTRA_SPLIT_TUNNEL, prefs.splitTunnelEnabled)
+            putExtra(DiscordShieldVpnService.EXTRA_SPLIT_TUNNEL, true)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -449,7 +456,8 @@ class MainActivity : ComponentActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         startActivity(installIntent)
-        pendingUpdate = null
+        showUpdateModal = false
+        availableUpdate = null
     }
 
     private fun openUrl(url: String) {

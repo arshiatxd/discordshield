@@ -33,6 +33,15 @@ namespace DiscordTunnel
             StatusSubLabel.Foreground = _subBrush;
             HintLabel.Foreground = _hintBrush;
             ConnectBtn.Background = _buttonBrush;
+            RootContainer.SizeChanged += (_, _) => UpdateRootClip();
+        }
+
+        private void UpdateRootClip()
+        {
+            if (RootContainer.ActualWidth > 0 && RootContainer.ActualHeight > 0)
+            {
+                RootContainer.Clip = new RectangleGeometry(new Rect(0, 0, RootContainer.ActualWidth, RootContainer.ActualHeight), 40.5, 40.5);
+            }
         }
 
         private void PlayEntrance()

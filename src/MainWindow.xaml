@@ -580,11 +580,14 @@
                             </Border>
 
                             <Button x:Name="MenuBtn" Style="{StaticResource TitleBarButtonStyle}" AutomationProperties.Name="Menu" Click="MenuBtn_Click" Margin="0,0,2,0" ToolTip="Menu">
-                                <StackPanel Orientation="Vertical">
-                                    <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                    <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,2.5"/>
-                                    <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                </StackPanel>
+                                <Grid Width="32" Height="28">
+                                    <StackPanel Orientation="Vertical" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                        <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Margin="0,2.5"/>
+                                        <Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                    </StackPanel>
+                                    <Ellipse x:Name="MenuUpdateDot" Visibility="Collapsed" Width="6" Height="6" Fill="#5865F2" Stroke="#1E1F22" StrokeThickness="1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,5,0"/>
+                                </Grid>
                             </Button>
                             <Button x:Name="MinimizeBtn" Style="{StaticResource TitleBarButtonStyle}" AutomationProperties.Name="Minimize" Click="MinimizeBtn_Click" Margin="0,0,2,0" ToolTip="Minimize">
                                 <Path Data="M 0 0 L 10 0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="None"/>
@@ -771,7 +774,7 @@
                         </ScrollViewer>
                     </Border>
 
-                    <Border x:Name="AppMenu" Visibility="Collapsed" Width="200" HorizontalAlignment="Left" VerticalAlignment="Top"
+                    <Border x:Name="AppMenu" Visibility="Collapsed" Width="226" HorizontalAlignment="Left" VerticalAlignment="Top"
                             Background="#1E1F22" BorderBrush="#35373C" BorderThickness="1" CornerRadius="18" Padding="6" Opacity="0" RenderTransformOrigin="1,0">
                         <Border.RenderTransform>
                             <ScaleTransform x:Name="AppMenuScale" ScaleX="0.94" ScaleY="0.9"/>
@@ -780,6 +783,12 @@
                             <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.5" Color="#000000"/>
                         </Border.Effect>
                         <StackPanel>
+                            <Button x:Name="UpdateMenuItem" Visibility="Collapsed" Style="{StaticResource ListItemButtonStyle}" Click="UpdateMenuItem_Click">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#8EA1FF" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="UpdateMenuItemText" Text="Update &amp; Restart" Foreground="#8EA1FF" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="CustomProxyMenuItem" Style="{StaticResource ListItemButtonStyle}" Click="CustomProxyMenuItem_Click">
                                 <TextBlock Text="Custom Proxy / V2Ray" FontSize="13" FontWeight="SemiBold"/>
                             </Button>
@@ -793,7 +802,7 @@
                     </Border>
                 </Grid>
 
-                <Grid x:Name="UpdateModal" Visibility="Collapsed" Opacity="0" Background="#D00A0B0E">
+                <Border x:Name="UpdateModal" Visibility="Collapsed" Opacity="0" CornerRadius="40.5" Background="#D00A0B0E">
                     <Border Width="312" Background="#1E1F22" CornerRadius="24" BorderBrush="#35373C" BorderThickness="1" Padding="22,20,22,20"
                             VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
@@ -825,9 +834,9 @@
                             </Grid>
                         </StackPanel>
                     </Border>
-                </Grid>
+                </Border>
 
-                <Grid x:Name="CustomProxyModal" Visibility="Collapsed" Opacity="0" Background="#D00A0B0E" MouseDown="CustomProxyModal_BackgroundMouseDown">
+                <Border x:Name="CustomProxyModal" Visibility="Collapsed" Opacity="0" CornerRadius="40.5" Background="#D00A0B0E" MouseDown="CustomProxyModal_BackgroundMouseDown">
                     <Border x:Name="CustomProxyCard" Width="318" Background="#1E1F22" CornerRadius="24" BorderBrush="#35373C" BorderThickness="1" Padding="20,18,20,18"
                             VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
@@ -928,9 +937,9 @@
                             </Grid>
                         </StackPanel>
                     </Border>
-                </Grid>
+                </Border>
 
-                <Grid x:Name="PrivacyModal" Visibility="Collapsed" Opacity="0" Background="#D00A0B0E" MouseDown="PrivacyModal_BackgroundMouseDown">
+                <Border x:Name="PrivacyModal" Visibility="Collapsed" Opacity="0" CornerRadius="40.5" Background="#D00A0B0E" MouseDown="PrivacyModal_BackgroundMouseDown">
                     <Border x:Name="PrivacyCard" Width="312" Background="#1E1F22" CornerRadius="24" BorderBrush="#35373C" BorderThickness="1" Padding="22,20,22,20"
                             VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
@@ -963,16 +972,16 @@
                             <Button x:Name="PrivacyCloseBtn" Style="{StaticResource PrimaryButtonStyle}" Click="PrivacyCloseBtn_Click" Content="Close" Height="40" FontSize="14" Background="#5865F2"/>
                         </StackPanel>
                     </Border>
-                </Grid>
+                </Border>
 
-                <Grid x:Name="DropOverlay" Visibility="Collapsed" IsHitTestVisible="False" Background="#CC0E1015">
+                <Border x:Name="DropOverlay" Visibility="Collapsed" IsHitTestVisible="False" CornerRadius="40.5" Background="#CC0E1015">
                     <Border Margin="18" CornerRadius="30" BorderBrush="#5865F2" BorderThickness="2" Background="#1F5865F2">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                             <TextBlock Text="Drop proxy file to import" Foreground="#FFFFFF" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center"/>
                             <TextBlock Text=".json  &#x2022;  .txt  &#x2022;  .yaml  &#x2022;  .sub  &#x2022;  .conf" Foreground="#D0D4FF" FontSize="11.5" HorizontalAlignment="Center" Margin="0,6,0,0"/>
                         </StackPanel>
                     </Border>
-                </Grid>
+                </Border>
             </Grid>
         </Border>
     </Grid>
