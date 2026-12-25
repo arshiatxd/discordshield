@@ -2,7 +2,10 @@
 setlocal
 cd /d "%~dp0"
 
-echo [1/5] Publishing Discord Shield x64 binaries...
+set /p APP_VERSION=<VERSION
+if not defined APP_VERSION set "APP_VERSION=2.0.0"
+
+echo [1/5] Publishing Discord Shield v%APP_VERSION% x64 binaries...
 dotnet publish "src\DiscordTunnel.csproj" -c Release -r win-x64 --self-contained false -o "publish"
 if errorlevel 1 (
     echo Publish failed.
@@ -34,7 +37,7 @@ if not exist "%ISCC%" (
 
 echo [4/5] Compiling installer wizard...
 if not exist "releases" mkdir "releases"
-"%ISCC%" "installer\DiscordShield_Installer.iss"
+"%ISCC%" /DMyAppVersion=%APP_VERSION% "installer\DiscordShield_Installer.iss"
 if errorlevel 1 (
     echo Installer compilation failed.
     exit /b %errorlevel%

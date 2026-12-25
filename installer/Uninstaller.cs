@@ -9,8 +9,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyDescription("Discord Shield Uninstaller")]
 [assembly: AssemblyCompany("Discord Shield Contributors")]
 [assembly: AssemblyProduct("Discord Shield")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 internal static class Program
 {
@@ -78,6 +78,7 @@ internal static class Program
     private static void RunFullCleanup()
     {
         KillProcess("DiscordTunnel");
+        KillProcess("winws");
         KillProcess("DiscordShieldEngine");
         KillProcess("ciadpi");
         KillProcess("goodbyedpi");

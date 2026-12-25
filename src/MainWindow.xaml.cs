@@ -26,7 +26,7 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "1.0.4";
+        private const string AppVersion = "2.0.0";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
 
@@ -36,6 +36,7 @@ namespace DiscordTunnel
         private readonly DiagnosticTracker _diagnostics = new();
         private readonly GatewayVerifier _verifier = new();
         private readonly UdpDesyncService _udpDesync = new();
+        private readonly DnsGateService _dnsGate;
 
         private bool _isConnected;
         private bool _shutdownComplete;
@@ -61,6 +62,7 @@ namespace DiscordTunnel
         public MainWindow()
         {
             _socksRelay = new SocksRelayService(_dnsService, 1080);
+            _dnsGate = new DnsGateService(_dnsService);
 
             InitializeComponent();
             InitializeVisuals();
@@ -169,6 +171,7 @@ namespace DiscordTunnel
             }
 
             StopAllEnginesSync();
+            _dnsGate.Dispose();
             _udpDesync.Dispose();
             _socksRelay.Dispose();
             _dnsService.Dispose();
@@ -248,7 +251,7 @@ namespace DiscordTunnel
                     : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiscordShield", "Core");
 
                 Directory.CreateDirectory(_coreDir);
-                _enginePath = Path.Combine(_coreDir, "DiscordShieldEngine.exe");
+                _enginePath = Path.Combine(_coreDir, "winws.exe");
                 _proxyPath = Path.Combine(_coreDir, "ciadpi.exe");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -348,6 +351,7 @@ namespace DiscordTunnel
         {
             ClosePanel();
             _diagnostics.SetDnsProbe(_lastSystemDnsSummary, _dnsService.LastDohSummary);
+            _diagnostics.SetDnsGate(_dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
             _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
             _diagnostics.SetUdpDesync(
                 _udpDesync.IsActive,
@@ -357,7 +361,7 @@ namespace DiscordTunnel
                 _udpDesync.StunPackets,
                 _udpDesync.DtlsPackets,
                 _udpDesync.Ipv6Packets,
-                _udpDesync.DnsRedirectedPackets);
+                _udpDesync.DtlsOnlyMode);
             string report = _diagnostics.BuildReport();
 
             bool copied = false;
@@ -622,16 +626,14 @@ namespace DiscordTunnel
                 if (connected && watched != null)
                 {
                     AttachEngineExitWatcher(watched);
-                    if (IsEngineAlive(_tunnelProcess))
+                    bool engineAliveNow = IsEngineAlive(_tunnelProcess);
+                    if (engineAliveNow)
                     {
                         AttachTunnelDriverExitWatcher(_tunnelProcess!);
                     }
-                    bool engineHandlesDns = _dnsRedirectEndpoint != null && connectedEngineEnabled && IsEngineAlive(_tunnelProcess);
-                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, engineHandlesDns ? null : _dnsRedirectEndpoint);
-                    if (_dnsRedirectEndpoint != null && !engineHandlesDns && _udpDesync.DnsRedirectActive)
-                    {
-                        _diagnostics.SetDnsRedirect($"{_dnsRedirectEndpoint.Address}:{_dnsRedirectEndpoint.Port} (voice-layer)");
-                    }
+                    bool dnsGateStarted = _dnsGate.Start(_coreDir, connectedBackendPort);
+                    _diagnostics.SetDnsGate(dnsGateStarted || _dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
+                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, dtlsOnly: engineAliveNow);
                     _diagnostics.SetUdpDesync(
                         udpDesyncStarted || _udpDesync.IsActive,
                         _udpDesync.DesyncedPackets,
@@ -640,7 +642,7 @@ namespace DiscordTunnel
                         _udpDesync.StunPackets,
                         _udpDesync.DtlsPackets,
                         _udpDesync.Ipv6Packets,
-                        _udpDesync.DnsRedirectedPackets);
+                        _udpDesync.DtlsOnlyMode);
                     _ = _dnsService.PrewarmAsync(connectedBackendPort, CancellationToken.None);
                     SystemUtilities.DeployDiscordBridge(_coreDir);
                     SystemUtilities.EnableBrowserProxy();
@@ -761,10 +763,6 @@ namespace DiscordTunnel
             if (!string.IsNullOrWhiteSpace(strategy.EngineArguments) && File.Exists(_enginePath))
             {
                 string engineArgs = strategy.EngineArguments;
-                if (_dnsRedirectEndpoint != null && !engineArgs.Contains("--dns-addr", StringComparison.OrdinalIgnoreCase))
-                {
-                    engineArgs = $"{engineArgs} --dns-addr {_dnsRedirectEndpoint.Address} --dns-port {_dnsRedirectEndpoint.Port}";
-                }
 
                 try
                 {
@@ -850,13 +848,7 @@ namespace DiscordTunnel
                             true,
                             "Kernel driver stopped; proxy active",
                             _tunnelLayerBlocked ? "blocked" : "down");
-                        if (_dnsRedirectEndpoint != null && _udpDesync.IsActive && !_udpDesync.DnsRedirectActive)
-                        {
-                            if (_udpDesync.EnableDnsRedirect(_dnsRedirectEndpoint))
-                            {
-                                _diagnostics.SetDnsRedirect($"{_dnsRedirectEndpoint.Address}:{_dnsRedirectEndpoint.Port} (voice-layer)");
-                            }
-                        }
+                        _udpDesync.SetDtlsOnly(false);
                         SetPill(true, $"{_activeProfileName}  \u2022  Proxy mode (driver busy)");
                     }
                 });
@@ -887,6 +879,7 @@ namespace DiscordTunnel
 
                         SystemUtilities.DeployDiscordBridge(_coreDir);
                         long latency = await _verifier.PingAsync(token).ConfigureAwait(false);
+                        _diagnostics.SetDnsGate(_dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
                         _diagnostics.SetRelayStats(_socksRelay.TotalConnections, _dnsService.DohResolutionCount, _dnsService.EdgeFallbackCount);
                         _diagnostics.SetUdpDesync(
                             _udpDesync.IsActive,
@@ -896,7 +889,7 @@ namespace DiscordTunnel
                             _udpDesync.StunPackets,
                             _udpDesync.DtlsPackets,
                             _udpDesync.Ipv6Packets,
-                            _udpDesync.DnsRedirectedPackets);
+                            _udpDesync.DtlsOnlyMode);
                         if (latency <= 0) continue;
 
                         _ = Dispatcher.BeginInvoke(() =>
@@ -950,11 +943,13 @@ namespace DiscordTunnel
 
         private void StopProcessesAndDriverSync()
         {
+            _dnsGate.Stop();
             _udpDesync.Stop();
             StopProcess(ref _proxyProcess);
             StopProcess(ref _tunnelProcess);
 
             SystemUtilities.TerminateProcessByName("ciadpi");
+            SystemUtilities.TerminateProcessByName("winws");
             SystemUtilities.TerminateProcessByName("DiscordShieldEngine");
             SystemUtilities.TerminateProcessByName("goodbyedpi");
             SystemUtilities.StopDriverService();

@@ -9,9 +9,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.0.4</Version>
-    <AssemblyVersion>1.0.4.0</AssemblyVersion>
-    <FileVersion>1.0.4.0</FileVersion>
+    <ShieldVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\VERSION').Trim())</ShieldVersion>
+    <Version>$(ShieldVersion)</Version>
+    <AssemblyVersion>$(ShieldVersion).0</AssemblyVersion>
+    <FileVersion>$(ShieldVersion).0</FileVersion>
     <Product>Discord Shield</Product>
     <Company>Discord Shield Contributors</Company>
     <Authors>Discord Shield Contributors</Authors>

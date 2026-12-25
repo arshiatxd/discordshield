@@ -145,7 +145,9 @@ namespace DiscordTunnel.Services
         public static void CleanupLegacyArtifacts()
         {
             TerminateProcessByName("ciadpi");
+            TerminateProcessByName("winws");
             TerminateProcessByName("DiscordShieldEngine");
+            TerminateProcessByName("goodbyedpi");
 
             try
             {

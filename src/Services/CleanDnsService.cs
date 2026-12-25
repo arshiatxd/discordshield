@@ -135,9 +135,199 @@ public sealed class CleanDnsService : IDisposable
         "https://1.1.1.1/dns-query",
         "https://1.0.0.1/dns-query",
         "https://8.8.8.8/dns-query",
+        "https://8.8.4.4/dns-query",
+        "https://9.9.9.9/dns-query",
         "https://dns.google/dns-query",
         "https://dns.adguard-dns.com/dns-query"
     };
+
+    private static readonly string[] ManagedDnsDomains = new[]
+    {
+        "discord.com",
+        "discord.gg",
+        "discordapp.com",
+        "discordapp.net",
+        "discord.media",
+        "discordcdn.com",
+        "discord.co",
+        "discord.gift",
+        "discord.gifts",
+        "discord.app",
+        "discord.new",
+        "discord.design",
+        "discord.dev",
+        "discord.status",
+        "discord.store",
+        "discordstatus.com",
+        "discord-activities.com",
+        "discordactivities.com",
+        "discordmerch.com",
+        "discordpartygames.com",
+        "discordsays.com",
+        "discordsez.com",
+        "discord.tools",
+        "discordvibeapps.com",
+        "dis.gd",
+        "inv.wtf",
+        "cloudflare-ech.com",
+        "sentry.io",
+        "sentry-cdn.com",
+        "discord-attachments-uploads-prd.storage.googleapis.com"
+    };
+
+    public static bool IsDiscordManagedDomain(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        string normalized = host.Trim().TrimEnd('.');
+        return MatchesAnyDomain(normalized, ManagedDnsDomains);
+    }
+
+    public static bool TryExtractDnsQuestion(
+        byte[] packet,
+        out ushort txId,
+        out string qname,
+        out ushort qtype,
+        out ushort qclass,
+        out int questionEndOffset)
+    {
+        txId = 0;
+        qname = string.Empty;
+        qtype = 0;
+        qclass = 0;
+        questionEndOffset = 0;
+
+        if (packet is null || packet.Length < 17)
+        {
+            return false;
+        }
+
+        ushort flags = (ushort)((packet[2] << 8) | packet[3]);
+        if ((flags & 0x8000) != 0)
+        {
+            return false;
+        }
+
+        int qdCount = (packet[4] << 8) | packet[5];
+        if (qdCount != 1)
+        {
+            return false;
+        }
+
+        txId = (ushort)((packet[0] << 8) | packet[1]);
+        int offset = 12;
+        var sb = new StringBuilder(64);
+        int jumps = 0;
+        while (true)
+        {
+            if (offset >= packet.Length || jumps++ > 64)
+            {
+                return false;
+            }
+
+            byte len = packet[offset++];
+            if (len == 0)
+            {
+                break;
+            }
+
+            if ((len & 0xC0) != 0 || offset + len > packet.Length)
+            {
+                return false;
+            }
+
+            if (sb.Length > 0)
+            {
+                sb.Append('.');
+            }
+
+            sb.Append(Encoding.ASCII.GetString(packet, offset, len));
+            offset += len;
+        }
+
+        if (offset + 4 > packet.Length || sb.Length == 0)
+        {
+            return false;
+        }
+
+        qname = sb.ToString();
+        qtype = (ushort)((packet[offset] << 8) | packet[offset + 1]);
+        qclass = (ushort)((packet[offset + 2] << 8) | packet[offset + 3]);
+        questionEndOffset = offset + 4;
+        return true;
+    }
+
+    public static byte[]? BuildDnsResponse(byte[] queryPacket, IPAddress[] ipv4Addresses, bool emptyNoError = false)
+    {
+        if (!TryExtractDnsQuestion(queryPacket, out ushort txId, out _, out ushort qtype, out ushort qclass, out int questionEnd))
+        {
+            return null;
+        }
+
+        int validCount = 0;
+        if (!emptyNoError && qtype == 1 && qclass == 1 && ipv4Addresses != null)
+        {
+            for (int i = 0; i < ipv4Addresses.Length && validCount < 8; i++)
+            {
+                if (ipv4Addresses[i].AddressFamily == AddressFamily.InterNetwork && !IsPoisonedOrInvalidIPv4(ipv4Addresses[i]))
+                {
+                    validCount++;
+                }
+            }
+        }
+
+        using var stream = new MemoryStream(questionEnd + validCount * 16);
+        using var writer = new BinaryWriter(stream);
+
+        writer.Write((byte)(txId >> 8));
+        writer.Write((byte)(txId & 0xFF));
+        bool rd = (queryPacket[2] & 0x01) != 0;
+        writer.Write((byte)(0x80 | (rd ? 0x01 : 0x00)));
+        writer.Write((byte)0x80);
+        writer.Write((byte)0x00);
+        writer.Write((byte)0x01);
+        writer.Write((byte)(validCount >> 8));
+        writer.Write((byte)(validCount & 0xFF));
+        writer.Write((byte)0x00);
+        writer.Write((byte)0x00);
+        writer.Write((byte)0x00);
+        writer.Write((byte)0x00);
+        writer.Write(queryPacket, 12, questionEnd - 12);
+
+        if (validCount > 0 && ipv4Addresses != null)
+        {
+            int written = 0;
+            for (int i = 0; i < ipv4Addresses.Length && written < validCount; i++)
+            {
+                var ip = ipv4Addresses[i];
+                if (ip.AddressFamily != AddressFamily.InterNetwork || IsPoisonedOrInvalidIPv4(ip))
+                {
+                    continue;
+                }
+
+                byte[] bytes = ip.GetAddressBytes();
+                writer.Write((byte)0xC0);
+                writer.Write((byte)0x0C);
+                writer.Write((byte)0x00);
+                writer.Write((byte)0x01);
+                writer.Write((byte)0x00);
+                writer.Write((byte)0x01);
+                writer.Write((byte)0x00);
+                writer.Write((byte)0x00);
+                writer.Write((byte)0x00);
+                writer.Write((byte)0x3C);
+                writer.Write((byte)0x00);
+                writer.Write((byte)0x04);
+                writer.Write(bytes, 0, 4);
+                written++;
+            }
+        }
+
+        return stream.ToArray();
+    }
 
     private static readonly IPAddress TurkTelekomBlockIPv6 = IPAddress.Parse("2a01:358:4014:a00::3");
 

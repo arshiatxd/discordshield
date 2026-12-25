@@ -20,3 +20,13 @@ thumbs.db
 ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+
+# Android build outputs and signing keys
+android/.gradle/
+android/local.properties
+android/keystore/
+android/keystore.properties
+android/**/build/
+android/**/.cxx/
+*.jks
+*.keystore

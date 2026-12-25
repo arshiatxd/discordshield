@@ -1,0 +1,36 @@
+package com.discordshield.app.engine
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RegionCatalogTest {
+    @Test
+    fun containsAllNineRegions() {
+        val codes = RegionCatalog.all.map { it.code }
+        assertEquals(listOf("AUTO", "IR", "TR", "RU", "AE", "EG", "PK", "BY", "GL"), codes)
+    }
+
+    @Test
+    fun detectsRegionsByTimezone() {
+        assertEquals("IR", RegionCatalog.detectLocalRegion("Asia/Tehran", "US"))
+        assertEquals("TR", RegionCatalog.detectLocalRegion("Europe/Istanbul", "US"))
+        assertEquals("RU", RegionCatalog.detectLocalRegion("Europe/Moscow", "US"))
+        assertEquals("BY", RegionCatalog.detectLocalRegion("Europe/Minsk", "US"))
+        assertEquals("EG", RegionCatalog.detectLocalRegion("Africa/Cairo", "US"))
+        assertEquals("PK", RegionCatalog.detectLocalRegion("Asia/Karachi", "US"))
+        assertEquals("AE", RegionCatalog.detectLocalRegion("Asia/Dubai", "US"))
+    }
+
+    @Test
+    fun everyRegionStrategyUsesSafeAutoMode() {
+        for (region in RegionCatalog.all.filter { it.code != RegionCatalog.AUTO_CODE }) {
+            assertTrue(region.strategies.isNotEmpty())
+            for (strategy in region.strategies) {
+                val joined = strategy.proxyArgs.joinToString(" ")
+                assertTrue(joined.contains("-L 1"))
+                assertTrue(!joined.contains("-Q orig"))
+            }
+        }
+    }
+}

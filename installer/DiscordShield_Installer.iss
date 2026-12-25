@@ -1,5 +1,7 @@
 #define MyAppName "Discord Shield"
-#define MyAppVersion "1.0.4"
+#ifndef MyAppVersion
+#define MyAppVersion "2.0.0"
+#endif
 #define MyAppPublisher "Discord Shield Contributors"
 #define MyAppURL "https://github.com/arshiatxd/discordshield"
 #define MyAppExeName "DiscordTunnel.exe"
@@ -16,7 +18,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-VersionInfoVersion=1.0.4.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
@@ -42,7 +44,7 @@ WizardStyle=modern
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-CloseApplicationsFilter=DiscordTunnel.exe,DiscordShieldEngine.exe,ciadpi.exe
+CloseApplicationsFilter=DiscordTunnel.exe,winws.exe,DiscordShieldEngine.exe,ciadpi.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -65,7 +67,8 @@ Source: "{#SourceDir}\DiscordTunnel.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\DiscordTunnel.deps.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\DiscordTunnel.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Uninstall Discord Shield.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\Core\DiscordShieldEngine.exe"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\winws.exe"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\cygwin1.dll"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\WinDivert.dll"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\WinDivert64.sys"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\discord-list.txt"; DestDir: "{app}\Core"; Flags: ignoreversion
@@ -73,6 +76,10 @@ Source: "{#SourceDir}\Core\ciadpi.exe"; DestDir: "{app}\Core"; Flags: ignorevers
 Source: "{#SourceDir}\Core\version.dll"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\drover.ini"; DestDir: "{app}\Core"; Flags: ignoreversion
 Source: "{#SourceDir}\Core\drover-packet.bin"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\tls_clienthello_www_google_com.bin"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\quic_initial_www_google_com.bin"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\stun.bin"; DestDir: "{app}\Core"; Flags: ignoreversion
+Source: "{#SourceDir}\Core\dtls_clienthello_w3_org.bin"; DestDir: "{app}\Core"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

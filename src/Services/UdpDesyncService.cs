@@ -3,8 +3,6 @@ namespace DiscordTunnel.Services;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -24,7 +22,6 @@ public sealed class UdpDesyncService : IDisposable
     private const long StunKeepaliveCooldownMs = 1500;
     private const long DtlsCooldownMs = 2000;
     private const long FlowTimeoutMs = 180000;
-    private const long DnsMapTimeoutMs = 10000;
 
     private static readonly byte[] StunDecoyPayload = Convert.FromHexString(
         "000100502112a4425a4b4b7568477865706e64300006000951427a503a746e576b000000c0570004000003e7802a0008b6bcef7bb3f7289800250000002400046e001eff00080014aa4f94f91ff5cebedfec9e66add3dd9bb795ed6e802800042b1fb635");
@@ -83,26 +80,24 @@ public sealed class UdpDesyncService : IDisposable
     private WinDivertCloseDelegate? _winDivertClose;
 
     private IntPtr _divertHandle = new(-1);
-    private IntPtr _dnsDivertHandle = new(-1);
     private CancellationTokenSource? _cts;
-    private CancellationTokenSource? _dnsCts;
     private Thread? _workerThread;
-    private Thread? _dnsThread;
     private byte[] _quicDecoyPayload = BuildFallbackQuicPayload();
+    private byte[] _dtlsDecoyPayload = Array.Empty<byte>();
+    private byte[] _stunDecoyPayload = StunDecoyPayload;
     private long _desyncedPackets;
     private long _discoveryPackets;
     private long _stunPackets;
     private long _dtlsPackets;
     private long _ipv6Packets;
-    private long _dnsRedirectedPackets;
     private int _lastErrorCode;
+    private bool _dtlsOnly;
     private bool _isActive;
-    private bool _dnsRedirectActive;
     private bool _disposed;
 
     public bool IsActive => Volatile.Read(ref _isActive);
 
-    public bool DnsRedirectActive => Volatile.Read(ref _dnsRedirectActive);
+    public bool DtlsOnlyMode => Volatile.Read(ref _dtlsOnly);
 
     public long DesyncedPackets => Interlocked.Read(ref _desyncedPackets);
 
@@ -114,30 +109,31 @@ public sealed class UdpDesyncService : IDisposable
 
     public long Ipv6Packets => Interlocked.Read(ref _ipv6Packets);
 
-    public long DnsRedirectedPackets => Interlocked.Read(ref _dnsRedirectedPackets);
-
     public int LastErrorCode => Volatile.Read(ref _lastErrorCode);
 
-    public bool Start(string coreDir, IPEndPoint? dnsRedirectEndpoint = null)
+    public bool Start(string coreDir, bool dtlsOnly = false)
     {
         lock (_syncRoot)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             StopCore();
             Volatile.Write(ref _lastErrorCode, 0);
+            Volatile.Write(ref _dtlsOnly, dtlsOnly);
 
             if (!EnsureNativeLoaded(coreDir))
             {
                 return false;
             }
 
-            _quicDecoyPayload = LoadQuicPayload(coreDir);
+            _quicDecoyPayload = LoadPayload(coreDir, "drover-packet.bin", 64, 1400) ?? BuildFallbackQuicPayload();
+            _dtlsDecoyPayload = LoadPayload(coreDir, "dtls_clienthello_w3_org.bin", 48, 1400) ?? Array.Empty<byte>();
+            _stunDecoyPayload = LoadPayload(coreDir, "stun.bin", 20, 512) ?? StunDecoyPayload;
+
             Interlocked.Exchange(ref _desyncedPackets, 0);
             Interlocked.Exchange(ref _discoveryPackets, 0);
             Interlocked.Exchange(ref _stunPackets, 0);
             Interlocked.Exchange(ref _dtlsPackets, 0);
             Interlocked.Exchange(ref _ipv6Packets, 0);
-            Interlocked.Exchange(ref _dnsRedirectedPackets, 0);
 
             IntPtr opened = OpenHandle(VoiceCaptureFilter, 510, 525, out int lastError);
             if (!IsValidHandle(opened))
@@ -159,34 +155,11 @@ public sealed class UdpDesyncService : IDisposable
 
             Volatile.Write(ref _isActive, true);
             _workerThread.Start();
-
-            if (dnsRedirectEndpoint != null && dnsRedirectEndpoint.AddressFamily == AddressFamily.InterNetwork)
-            {
-                StartDnsRedirectLocked(dnsRedirectEndpoint);
-            }
-
             return true;
         }
     }
 
-    public bool EnableDnsRedirect(IPEndPoint? dnsRedirectEndpoint)
-    {
-        lock (_syncRoot)
-        {
-            if (_disposed || _moduleHandle == IntPtr.Zero)
-            {
-                return false;
-            }
-
-            StopDnsRedirectLocked();
-            if (dnsRedirectEndpoint == null || dnsRedirectEndpoint.AddressFamily != AddressFamily.InterNetwork)
-            {
-                return false;
-            }
-
-            return StartDnsRedirectLocked(dnsRedirectEndpoint);
-        }
-    }
+    public void SetDtlsOnly(bool dtlsOnly) => Volatile.Write(ref _dtlsOnly, dtlsOnly);
 
     public void Stop()
     {
@@ -206,74 +179,8 @@ public sealed class UdpDesyncService : IDisposable
         }
     }
 
-    private bool StartDnsRedirectLocked(IPEndPoint redirectEndpoint)
-    {
-        string filter =
-            $"!impostor and !loopback and ip and udp and ((outbound and udp.DstPort == 53) or (inbound and ip.SrcAddr == {redirectEndpoint.Address} and udp.SrcPort == {redirectEndpoint.Port}))";
-
-        IntPtr opened = OpenHandle(filter, 530, 545, out _);
-        if (!IsValidHandle(opened))
-        {
-            Volatile.Write(ref _dnsRedirectActive, false);
-            return false;
-        }
-
-        _dnsDivertHandle = opened;
-        _dnsCts = new CancellationTokenSource();
-        var token = _dnsCts.Token;
-
-        byte[] redirectAddrBytes = redirectEndpoint.Address.GetAddressBytes();
-        uint redirectIp = ReadUInt32Be(redirectAddrBytes, 0);
-        ushort redirectPort = (ushort)redirectEndpoint.Port;
-
-        _dnsThread = new Thread(() => DnsRedirectLoop(opened, redirectIp, redirectPort, token))
-        {
-            IsBackground = true,
-            Priority = ThreadPriority.AboveNormal,
-            Name = "DiscordShield-DnsRedirect"
-        };
-
-        Volatile.Write(ref _dnsRedirectActive, true);
-        _dnsThread.Start();
-        return true;
-    }
-
-    private void StopDnsRedirectLocked()
-    {
-        Volatile.Write(ref _dnsRedirectActive, false);
-
-        var cts = _dnsCts;
-        _dnsCts = null;
-        if (cts != null)
-        {
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
-        }
-
-        IntPtr handle = _dnsDivertHandle;
-        _dnsDivertHandle = new IntPtr(-1);
-        if (IsValidHandle(handle))
-        {
-            try { _winDivertShutdown?.Invoke(handle, WinDivertShutdownBoth); }
-            catch { }
-
-            try { _winDivertClose?.Invoke(handle); }
-            catch { }
-        }
-
-        var thread = _dnsThread;
-        _dnsThread = null;
-        if (thread != null && thread != Thread.CurrentThread && thread.IsAlive)
-        {
-            thread.Join(1500);
-        }
-
-        cts?.Dispose();
-    }
-
     private void StopCore()
     {
-        StopDnsRedirectLocked();
         Volatile.Write(ref _isActive, false);
 
         var cts = _cts;
@@ -384,15 +291,15 @@ public sealed class UdpDesyncService : IDisposable
 
     private static bool IsValidHandle(IntPtr handle) => handle != IntPtr.Zero && handle != new IntPtr(-1);
 
-    private static byte[] LoadQuicPayload(string coreDir)
+    private static byte[]? LoadPayload(string coreDir, string fileName, int minLen, int maxLen)
     {
         try
         {
-            string packetPath = Path.Combine(coreDir, "drover-packet.bin");
-            if (File.Exists(packetPath))
+            string path = Path.Combine(coreDir, fileName);
+            if (File.Exists(path))
             {
-                byte[] bytes = File.ReadAllBytes(packetPath);
-                if (bytes.Length >= 64 && bytes.Length <= 1400)
+                byte[] bytes = File.ReadAllBytes(path);
+                if (bytes.Length >= minLen && bytes.Length <= maxLen)
                 {
                     return bytes;
                 }
@@ -400,7 +307,7 @@ public sealed class UdpDesyncService : IDisposable
         }
         catch { }
 
-        return BuildFallbackQuicPayload();
+        return null;
     }
 
     private static byte[] BuildFallbackQuicPayload()
@@ -432,14 +339,21 @@ public sealed class UdpDesyncService : IDisposable
         byte[] headerPeek = new byte[HeaderPeekSize];
         byte[] addrScratch = new byte[AddressBufferSize];
         byte[] quicPayload = _quicDecoyPayload;
+        byte[] stunPayload = _stunDecoyPayload;
+        byte[] dtlsPayload = _dtlsDecoyPayload.Length > 0 ? _dtlsDecoyPayload : quicPayload;
+
         byte[] quicFrameV4 = new byte[28 + quicPayload.Length];
-        byte[] stunFrameV4 = new byte[28 + StunDecoyPayload.Length];
+        byte[] stunFrameV4 = new byte[28 + stunPayload.Length];
         byte[] stun2FrameV4 = new byte[28 + StunDecoyPayload2.Length];
+        byte[] dtlsFrameV4 = new byte[28 + dtlsPayload.Length];
         byte[] controlFrameV4 = new byte[28 + 1];
+
         byte[] quicFrameV6 = new byte[48 + quicPayload.Length];
-        byte[] stunFrameV6 = new byte[48 + StunDecoyPayload.Length];
+        byte[] stunFrameV6 = new byte[48 + stunPayload.Length];
         byte[] stun2FrameV6 = new byte[48 + StunDecoyPayload2.Length];
+        byte[] dtlsFrameV6 = new byte[48 + dtlsPayload.Length];
         byte[] controlFrameV6 = new byte[48 + 1];
+
         var activeFlows = new Dictionary<VoiceFlowKey, FlowState>();
 
         try
@@ -477,13 +391,17 @@ public sealed class UdpDesyncService : IDisposable
                         decoyBuf,
                         addrScratch,
                         quicPayload,
+                        stunPayload,
+                        dtlsPayload,
                         quicFrameV4,
                         stunFrameV4,
                         stun2FrameV4,
+                        dtlsFrameV4,
                         controlFrameV4,
                         quicFrameV6,
                         stunFrameV6,
                         stun2FrameV6,
+                        dtlsFrameV6,
                         controlFrameV6,
                         activeFlows);
                 }
@@ -503,114 +421,6 @@ public sealed class UdpDesyncService : IDisposable
         }
     }
 
-    private void DnsRedirectLoop(IntPtr handle, uint redirectIp, ushort redirectPort, CancellationToken token)
-    {
-        var recv = _winDivertRecv;
-        var send = _winDivertSend;
-        var calcChecksums = _winDivertCalcChecksums;
-        if (recv == null || send == null || calcChecksums == null)
-        {
-            Volatile.Write(ref _dnsRedirectActive, false);
-            return;
-        }
-
-        IntPtr packetBuf = IntPtr.Zero;
-        IntPtr addrBuf = IntPtr.Zero;
-        byte[] headerPeek = new byte[HeaderPeekSize];
-        var dnsMap = new Dictionary<DnsMapKey, DnsMapEntry>();
-
-        try
-        {
-            packetBuf = Marshal.AllocHGlobal(PacketBufferSize);
-            addrBuf = Marshal.AllocHGlobal(AddressBufferSize);
-
-            while (!token.IsCancellationRequested)
-            {
-                if (!recv(handle, packetBuf, PacketBufferSize, out uint recvLen, addrBuf))
-                {
-                    break;
-                }
-
-                if (recvLen == 0)
-                {
-                    continue;
-                }
-
-                if (recvLen >= 40)
-                {
-                    int peekLen = Math.Min((int)recvLen, HeaderPeekSize);
-                    Marshal.Copy(packetBuf, headerPeek, 0, peekLen);
-
-                    int ipVersion = (headerPeek[0] >> 4) & 0x0F;
-                    if (ipVersion == 4 && headerPeek[9] == 17)
-                    {
-                        int ihl = (headerPeek[0] & 0x0F) * 4;
-                        int payloadOffset = ihl + 8;
-                        if (ihl >= 20 && payloadOffset + 12 <= peekLen && payloadOffset + 12 <= recvLen)
-                        {
-                            uint srcIp = ReadUInt32Be(headerPeek, 12);
-                            uint dstIp = ReadUInt32Be(headerPeek, 16);
-                            ushort srcPort = ReadUInt16Be(headerPeek, ihl);
-                            ushort dstPort = ReadUInt16Be(headerPeek, ihl + 2);
-                            ushort txId = ReadUInt16Be(headerPeek, payloadOffset);
-                            long nowMs = Environment.TickCount64;
-                            bool modified = false;
-
-                            if (dstPort == 53 && !(dstIp == redirectIp && dstPort == redirectPort))
-                            {
-                                PruneExpiredDnsEntries(dnsMap, nowMs);
-                                dnsMap[new DnsMapKey(srcIp, srcPort, txId)] = new DnsMapEntry(dstIp, dstPort, nowMs + DnsMapTimeoutMs);
-
-                                WriteUInt32Be(headerPeek, 16, redirectIp);
-                                WriteUInt16Be(headerPeek, ihl + 2, redirectPort);
-                                headerPeek[10] = 0;
-                                headerPeek[11] = 0;
-                                headerPeek[ihl + 6] = 0;
-                                headerPeek[ihl + 7] = 0;
-                                modified = true;
-                                Interlocked.Increment(ref _dnsRedirectedPackets);
-                            }
-                            else if (srcIp == redirectIp && srcPort == redirectPort)
-                            {
-                                var replyKey = new DnsMapKey(dstIp, dstPort, txId);
-                                if (dnsMap.TryGetValue(replyKey, out var entry))
-                                {
-                                    dnsMap.Remove(replyKey);
-                                    if (nowMs <= entry.ExpiresAtMs)
-                                    {
-                                        WriteUInt32Be(headerPeek, 12, entry.OrigDstIp);
-                                        WriteUInt16Be(headerPeek, ihl, entry.OrigDstPort);
-                                        headerPeek[10] = 0;
-                                        headerPeek[11] = 0;
-                                        headerPeek[ihl + 6] = 0;
-                                        headerPeek[ihl + 7] = 0;
-                                        modified = true;
-                                    }
-                                }
-                            }
-
-                            if (modified)
-                            {
-                                Marshal.Copy(headerPeek, 0, packetBuf, payloadOffset);
-                                calcChecksums(packetBuf, recvLen, addrBuf, 0);
-                            }
-                        }
-                    }
-                }
-
-                send(handle, packetBuf, recvLen, out _, addrBuf);
-            }
-        }
-        catch { }
-        finally
-        {
-            Volatile.Write(ref _dnsRedirectActive, false);
-
-            if (packetBuf != IntPtr.Zero) Marshal.FreeHGlobal(packetBuf);
-            if (addrBuf != IntPtr.Zero) Marshal.FreeHGlobal(addrBuf);
-        }
-    }
-
     private void TryDesyncVoicePacket(
         IntPtr handle,
         WinDivertSendDelegate send,
@@ -623,13 +433,17 @@ public sealed class UdpDesyncService : IDisposable
         IntPtr decoyBuf,
         byte[] addrScratch,
         byte[] quicPayload,
+        byte[] stunPayload,
+        byte[] dtlsPayload,
         byte[] quicFrameV4,
         byte[] stunFrameV4,
         byte[] stun2FrameV4,
+        byte[] dtlsFrameV4,
         byte[] controlFrameV4,
         byte[] quicFrameV6,
         byte[] stunFrameV6,
         byte[] stun2FrameV6,
+        byte[] dtlsFrameV6,
         byte[] controlFrameV6,
         Dictionary<VoiceFlowKey, FlowState> activeFlows)
     {
@@ -674,6 +488,7 @@ public sealed class UdpDesyncService : IDisposable
 
         ushort srcPort = ReadUInt16Be(headerPeek, ipHeaderLen);
         ushort dstPort = ReadUInt16Be(headerPeek, ipHeaderLen + 2);
+        bool dtlsOnly = Volatile.Read(ref _dtlsOnly);
 
         bool isDiscordDiscovery = udpPayloadLen >= 70
             && udpPayloadLen <= 80
@@ -693,7 +508,7 @@ public sealed class UdpDesyncService : IDisposable
         long nowMs = Environment.TickCount64;
         var flowKey = new VoiceFlowKey(dstHi, dstLo, srcPort, dstPort, isIpv6);
 
-        if (isDiscordDiscovery || isStun)
+        if ((isDiscordDiscovery || isStun) && (!dtlsOnly || isIpv6))
         {
             bool shouldDesync;
             if (activeFlows.TryGetValue(flowKey, out var state))
@@ -742,15 +557,15 @@ public sealed class UdpDesyncService : IDisposable
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, OneControlPayload, controlFrameV4, controlFrameV6, 1, (ushort)(baseIpId + 1), 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 2, (ushort)(baseIpId + 2), LowDecoyTtl);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 2, (ushort)(baseIpId + 4), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 6), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 6), 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload2, stun2FrameV4, stun2FrameV6, 1, (ushort)(baseIpId + 7), 0);
             }
             else
             {
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, ZeroControlPayload, controlFrameV4, controlFrameV6, 1, baseIpId, 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, OneControlPayload, controlFrameV4, controlFrameV6, 1, (ushort)(baseIpId + 1), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 2), LowDecoyTtl);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 3), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 2), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 3), 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload2, stun2FrameV4, stun2FrameV6, 1, (ushort)(baseIpId + 4), 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 5), LowDecoyTtl);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 6), 0);
@@ -799,9 +614,9 @@ public sealed class UdpDesyncService : IDisposable
                 Marshal.Copy(addrBuf, addrScratch, 0, AddressBufferSize);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, ZeroControlPayload, controlFrameV4, controlFrameV6, 1, baseIpId, 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, OneControlPayload, controlFrameV4, controlFrameV6, 1, (ushort)(baseIpId + 1), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 2), LowDecoyTtl);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 3), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 4), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 2), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 3), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 4), LowDecoyTtl);
             }
         }
     }
@@ -974,20 +789,6 @@ public sealed class UdpDesyncService : IDisposable
     private static ushort ReadUInt16Be(byte[] buffer, int offset) =>
         (ushort)((buffer[offset] << 8) | buffer[offset + 1]);
 
-    private static void WriteUInt32Be(byte[] buffer, int offset, uint value)
-    {
-        buffer[offset] = (byte)(value >> 24);
-        buffer[offset + 1] = (byte)(value >> 16);
-        buffer[offset + 2] = (byte)(value >> 8);
-        buffer[offset + 3] = (byte)value;
-    }
-
-    private static void WriteUInt16Be(byte[] buffer, int offset, ushort value)
-    {
-        buffer[offset] = (byte)(value >> 8);
-        buffer[offset + 1] = (byte)value;
-    }
-
     private static void PruneExpiredFlows(Dictionary<VoiceFlowKey, FlowState> activeFlows, long nowMs)
     {
         if (activeFlows.Count < 256)
@@ -1015,38 +816,7 @@ public sealed class UdpDesyncService : IDisposable
         }
     }
 
-    private static void PruneExpiredDnsEntries(Dictionary<DnsMapKey, DnsMapEntry> dnsMap, long nowMs)
-    {
-        if (dnsMap.Count < 256)
-        {
-            return;
-        }
-
-        var stale = new List<DnsMapKey>();
-        foreach (var kvp in dnsMap)
-        {
-            if (nowMs >= kvp.Value.ExpiresAtMs)
-            {
-                stale.Add(kvp.Key);
-            }
-        }
-
-        for (int i = 0; i < stale.Count; i++)
-        {
-            dnsMap.Remove(stale[i]);
-        }
-
-        if (dnsMap.Count >= 512)
-        {
-            dnsMap.Clear();
-        }
-    }
-
     private readonly record struct VoiceFlowKey(ulong DstHi, ulong DstLo, ushort SrcPort, ushort DstPort, bool IsIpv6);
-
-    private readonly record struct DnsMapKey(uint ClientIp, ushort ClientPort, ushort TxId);
-
-    private readonly record struct DnsMapEntry(uint OrigDstIp, ushort OrigDstPort, long ExpiresAtMs);
 
     private sealed class FlowState
     {

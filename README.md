@@ -5,112 +5,70 @@
 <h1 align="center">Discord Shield</h1>
 
 <p align="center">
-  Zero-Trust Dual-Layer DPI Evasion and Local Tunnel for Discord
+  Zero-Server DPI Evasion & Local Tunnel for Discord on Windows and Android
 </p>
 
 ---
 
-Discord Shield is a lightweight, open-source Windows application engineered to restore reliable, low-latency connectivity to Discord across networks with stateful Deep Packet Inspection (DPI), DNS manipulation, and TLS Server Name Indication (SNI) filtering.
+Discord Shield is a lightweight, open-source **Windows** and **Android** application engineered to restore low-latency Discord text, media, updater, browser, and voice connectivity across networks with Deep Packet Inspection (DPI), DNS hijacking, TLS SNI filtering, and UDP/WebRTC disruption.
 
-Unlike traditional VPN services that route entire operating system traffic through remote servers, Discord Shield runs locally on your machine. It mitigates censorship filters through TCP packet desynchronization, TLS ClientHello splitting, desktop bridge routing, and scoped browser PAC routing without third-party servers, telemetry, or system-wide DNS overrides.
-
----
-
-## Technical Overview
-
-Discord Shield combines four coordinated local mechanisms tailored for both the Discord desktop client and web browsers:
-
-1. **Application-Level TLS Record Splitting**
-   TLS `ClientHello` handshakes destined for Discord endpoints (`discord.com`, `gateway.discord.gg`, `cdn.discordapp.com`) are segmented before the SNI extension over a local SOCKS5 proxy (`127.0.0.1:1080`), preventing DPI middleboxes from inspecting the host header while remote servers reassemble the stream cleanly.
-
-2. **Native Desktop Bridge**
-   While connected, Discord Shield deploys `version.dll` and `drover.ini` into active desktop installations (`%LocalAppData%\Discord*\app-*`), routing Discord desktop traffic directly through the local evasion proxy without virtual network adapters. These files are automatically removed upon disconnecting or exiting.
-
-3. **Scoped Web Client Routing**
-   A lightweight local Proxy Auto-Config (PAC) server (`http://127.0.0.1:1085/discord-shield.pac`) temporarily routes browser requests for Discord web and CDN domains through the local SOCKS5 tunnel while leaving all other websites direct. Any pre-existing `AutoConfigURL` setting is preserved and restored cleanly on disconnect.
-
-4. **Kernel-Level Packet Desynchronization & Custom-DNS Preservation**
-   A local WinDivert-based packet engine suppresses QUIC fallback interference, filters injected RST packets, and applies TTL-aware / out-of-band segmentation. System DNS settings are left intact so custom user DNS providers (Cloudflare, Google, or local DoH) continue operating without conflicts, alongside multi-strategy fallback profiles per region.
+There are **no remote VPN servers, no relays, no accounts, and no telemetry**. Both apps run 100% locally on your device using a shared release version defined in [`VERSION`](VERSION).
 
 ---
 
-## Geo-Aware Auto-Detect and Supported Regions
+## Architecture
 
-On first launch, **Auto-Detect** inspects Windows regional settings and network localization metadata to prioritize the closest matching country profile automatically, then cycles through tuned per-region strategies against the live Discord Gateway API (`https://discord.com/api/v9/gateway`).
+### Windows (`src/` & `installer/`)
+1. **Kernel DPI Engine (`zapret` `winws.exe` v72.12):** Multi-profile WinDivert desynchronization covering Discord web/API/updater (`TCP 80, 443`), voice signaling (`TCP 2053, 2083, 2087, 2096, 8443`), QUIC (`UDP 443`), and Discord Voice IP Discovery / STUN (`UDP 3478–3479, 19294–19344, 50000–65535`).
+2. **Local SOCKS5 Desync Relay (`ciadpi.exe` + `SocksRelayService`):** TLS record splitting, SNI fragmentation, disorder, safe fake-SNI (`-Q rand`), and multi-IP failover.
+3. **Encrypted DoH DNS Gate (`DnsGateService`):** WinDivert-scoped UDP:53 interception strictly for Discord-managed domains (`discord.com`, `*.discord.media`, CDN, etc.), resolving via encrypted DoH over `ciadpi.exe` (with non-53 UDP/TCP and clean edge pool fallbacks) so `discord_media.exe`, Phoenix, and browsers bypass poisoned ISP DNS automatically.
+4. **Coordinated Voice DTLS Layer (`UdpDesyncService`):** Runs in `dtlsOnly` mode alongside `winws.exe` (handling DTLS `16 FE` and IPv6 without duplicating `winws` discovery/STUN fakes), and automatically switches to full Discovery + STUN + DTLS mode on no-driver strategies.
+5. **Desktop Bridge & Browser PAC:** Temporary `drover` bridge (`version.dll`, `drover.ini`, `drover-packet.bin`) and scoped local PAC server (`127.0.0.1:1085`), both cleanly removed on disconnect/exit.
 
-### Iran *MAY OR MAY NOT WORK*
-- **Supported Operators:**
-  - Telecommunication Company of Iran (TCI / Mokhaberat)
-  - Shatel
-  - Asiatech
-  - Zitel
-  - Pars Online
-  - Rightel
-  - Sabanet
-  - Pishgaman
-  - Hi-Web
-  - Irancell (TD-LTE Fixed Wireless and Mobile)
-  - Hamrah-e Aval / MCI
-- **Profile Architecture:** Cycles through primary OOB + Yandex DNS (`1253`), adaptive disorder + OpenDNS (`5353`), and direct DNS-safe OOB/fake-SNI modes for restrictive ISP middleboxes.
-
-### Turkey
-- **Supported Operators:**
-  - Turk Telekom (Fixed Broadband and Mobile)
-  - Turkcell / Superonline (Fiber Broadband and LTE)
-  - Vodafone Turkey
-  - Turksat Kablonet
-- **Profile Architecture:** Combines SNI segmentation, TTL-bounded packet tricks, and adaptive disorder fallback against BTK inspection filters.
-
-### Russia
-- **Supported Operators:**
-  - Rostelecom
-  - MTS
-  - Beeline
-  - MegaFon
-  - ER-Telecom (Dom.ru)
-  - Tele2
-- **Profile Architecture:** Auto-TTL calculation (`1-4-10`) paired with wrong-sequence/wrong-checksum reverse fragmentation and out-of-band TLS record splitting against TSPU filters.
-
-### UAE / Middle East
-- **Supported Operators:**
-  - Etisalat (e&)
-  - du
-  - Saudi Telecom Company (STC)
-  - Ooredoo
-  - Omantel
-- **Profile Architecture:** Balances WebRTC/VoIP desynchronization with adaptive fake-SNI fallback.
-
-### Global
-- Provides multi-profile deep packet splitting and OOB fallback suitable for restrictive institutional, university, or public networks worldwide.
+### Android (`android/`, Kotlin + Jetpack Compose + NDK)
+1. **Zero-Root Local `VpnService` + `hev-socks5-tunnel` v2.21.0:** Captures TCP, UDP, and virtual DNS (`10.255.0.2`) directly on-device (`arm64-v8a`, `armeabi-v7a`, `x86_64`, 16KB page-aligned).
+2. **Native ByeDPI Core (`libbyedpi.so`):** Vendored `hufrea/byedpi` v0.17.3 with restart-safe JNI wrapper and native TTL-controlled UDP decoy sender (`jniSendUdpWithTtl`).
+3. **Split-Tunnel & Persistent Controls:** Defaults to **Discord & mobile browsers only** (with a one-tap toggle for all apps), persistent VPN foreground notification with **Disconnect** action, and Quick Settings tile.
+4. **Encrypted DoH & Voice Desync:** Resolves DNS inside the tunnel via encrypted DoH (`CleanDnsService`), drops blocked QUIC/443 so clients fall back cleanly to TCP TLS, and desyncs Discord IP Discovery, STUN, and DTLS handshakes with hybrid low-TTL + full-TTL bursts.
+5. **Visual Parity & In-App Updates:** Matches the Windows UI (animated padlock, purple/dark theme gradients, ping badge, 9-region selector with flags, Privacy Policy modal, GitHub © chip, and GitHub Releases in-app APK updater).
 
 ---
 
-## Installation and Requirements
+## Supported Regions (Auto-Detect + 8 Profiles)
 
-- **Runtime:** Requires the official [Microsoft .NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0).
-- Download and execute `Discord Shield Setup.exe` from the [Releases](https://github.com/arshiatxd/discordshield/releases) page. Administrator privileges are required for the local WinDivert packet driver.
+- **Iran (`IR`):** Multi-ISP (Zapret Fake+Split), Shatel / TCI / Asiatech, MCI / Irancell / Rightel, Domestic SNI + Disorder, Aggressive Auto-TTL, and no-driver fallbacks.
+- **Turkey (`TR`):** Türk Telekom, Turkcell/Superonline, Vodafone TR, Türksat Kablonet (BTK DNS poisoning + SNI split + anti-cheat-safe mode).
+- **Russia (`RU`):** Rostelecom, MTS, Beeline, MegaFon, Dom.ru, Tele2 (TSPU `seqovl`, `multidisorder`, `hostfakesplit`, `autottl`).
+- **UAE / Middle East (`AE`):** e& (Etisalat), du, STC, Ooredoo, Omantel.
+- **Egypt (`EG`):** Telecom Egypt (WE/TE Data), Vodafone EG, Orange EG, Etisalat EG (Sandvine DPI evasion).
+- **Pakistan (`PK`):** PTCL, Nayatel, StormFiber, Jazz, Zong (WMS DPI evasion).
+- **Belarus (`BY`):** Beltelecom, A1, MTS BY (OAC gateway evasion).
+- **Global (`GL`):** Generic restrictive institutional, campus, and public Wi-Fi networks.
 
----
-
-## Privacy and Transparency
-
-- Zero telemetry, zero analytics, and zero external relay servers. All traffic stays strictly between your machine and Discord's official infrastructure.
-- Because Discord Shield distributes unsigned local packet-filtering binaries (`WinDivert64.sys`, `DiscordShieldEngine.exe`, `ciadpi.exe`), Windows SmartScreen or Defender heuristics may display a prompt on unsigned executables. Every component is inspectable in this repository.
-
----
-
-## Uninstallation
-
-Discord Shield supports full, clean removal:
-- **Via Windows Settings:** Open **Installed Apps**, locate **Discord Shield**, and select **Uninstall**.
-- **Via Local Folder:** Execute `Uninstall Discord Shield.exe` inside the installation directory (`%ProgramFiles%\Discord Shield` or standalone folder).
-
-Uninstallation terminates background helper processes, stops the `WinDivert` driver service, restores `AutoConfigURL` browser proxy settings, removes bridge files (`version.dll` and `drover.ini`) from Discord installation folders, and clears registry entries and shortcuts.
+> **Zero-server note:** Because Discord Shield performs strictly local DPI manipulation with no external relay servers, networks that apply unconditional IP blackholes or drop 100% of foreign UDP outright may still prevent direct connections.
 
 ---
 
-## Copyright and License
+## Building Locally
 
-Copyright (c) 2026 Discord Shield Contributors. All rights reserved.
+### Windows
+Requires **.NET 10 SDK** and **Inno Setup 6**:
+```cmd
+build.bat
+```
+Outputs `releases\Discord Shield Setup.exe` (and copies to your Desktop). Requires **.NET 10 Desktop Runtime (x64)** and Administrator privileges to run.
 
-This software is released under the terms of the [MIT License](LICENSE). Third-party core utilities and drivers retain their respective upstream licenses—see [THIRD_PARTY.md](THIRD_PARTY.md) for upstream sources, versions, and SHA-256 checksums.
+### Android
+Requires **JDK 21**, **Android SDK (API 35)**, and **NDK `28.2.13676358`**:
+```powershell
+cd android
+$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.12.8-hotspot"
+.\gradlew.bat testDebugUnitTest assembleRelease
+```
+Release signing reads `android/keystore.properties` (gitignored) or CI environment variables (`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`).
+
+---
+
+## License
+
+Copyright (c) 2026 Discord Shield Contributors. Released under the [MIT License](LICENSE). See [THIRD_PARTY.md](THIRD_PARTY.md) for bundled upstream components, licenses, and SHA-256 checksums.
