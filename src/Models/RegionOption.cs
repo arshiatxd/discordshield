@@ -3,12 +3,20 @@ using System.ComponentModel;
 
 namespace DiscordTunnel.Models
 {
+    public enum TlsFragmentMode
+    {
+        None,
+        SniTimedSplit,
+        MicroTimedFragment
+    }
+
     public sealed class BypassStrategy
     {
         public string Label { get; init; } = string.Empty;
         public string EngineArguments { get; init; } = string.Empty;
         public string ProxyArguments { get; init; } = string.Empty;
         public bool CellularFriendly { get; init; }
+        public TlsFragmentMode FragmentMode { get; init; } = TlsFragmentMode.None;
     }
 
     public sealed class RegionOption : INotifyPropertyChanged

@@ -9,7 +9,7 @@ using System.Threading;
 public sealed class UdpDesyncService : IDisposable
 {
     private const string VoiceCaptureFilter =
-        "outbound and !impostor and !loopback and (ip or ipv6) and udp and (udp.DstPort == 3478 or udp.DstPort == 3479 or udp.DstPort == 19302 or udp.PayloadLength == 74 or (udp.DstPort >= 19294 and udp.DstPort <= 19344) or (udp.DstPort >= 49152 and udp.DstPort <= 65535))";
+        "outbound and !impostor and !loopback and (ip or ipv6) and udp and (udp.DstPort == 443 or udp.DstPort == 3478 or udp.DstPort == 3479 or udp.DstPort == 19302 or udp.PayloadLength == 74 or (udp.DstPort >= 19294 and udp.DstPort <= 19344) or (udp.DstPort >= 49152 and udp.DstPort <= 65535))";
 
     private const int WinDivertLayerNetwork = 0;
     private const int WinDivertShutdownBoth = 3;
@@ -17,6 +17,7 @@ public sealed class UdpDesyncService : IDisposable
     private const int DecoyBufferSize = 2048;
     private const int AddressBufferSize = 80;
     private const int HeaderPeekSize = 160;
+    private const int UltraLowDecoyTtl = 4;
     private const int LowDecoyTtl = 6;
     private const long DiscoveryCooldownMs = 400;
     private const long StunKeepaliveCooldownMs = 1500;
@@ -90,6 +91,7 @@ public sealed class UdpDesyncService : IDisposable
     private long _stunPackets;
     private long _dtlsPackets;
     private long _ipv6Packets;
+    private long _quicDroppedPackets;
     private int _lastErrorCode;
     private bool _dtlsOnly;
     private bool _isActive;
@@ -108,6 +110,8 @@ public sealed class UdpDesyncService : IDisposable
     public long DtlsPackets => Interlocked.Read(ref _dtlsPackets);
 
     public long Ipv6Packets => Interlocked.Read(ref _ipv6Packets);
+
+    public long QuicDroppedPackets => Interlocked.Read(ref _quicDroppedPackets);
 
     public int LastErrorCode => Volatile.Read(ref _lastErrorCode);
 
@@ -150,6 +154,7 @@ public sealed class UdpDesyncService : IDisposable
             Interlocked.Exchange(ref _stunPackets, 0);
             Interlocked.Exchange(ref _dtlsPackets, 0);
             Interlocked.Exchange(ref _ipv6Packets, 0);
+            Interlocked.Exchange(ref _quicDroppedPackets, 0);
 
             IntPtr opened = OpenHandle(VoiceCaptureFilter, 510, 525, out int lastError);
             if (!IsValidHandle(opened))
@@ -395,6 +400,11 @@ public sealed class UdpDesyncService : IDisposable
                 if (peekLen >= 28)
                 {
                     Marshal.Copy(packetBuf, headerPeek, 0, peekLen);
+                    if (ShouldDropDiscordQuic(headerPeek, peekLen, (int)recvLen))
+                    {
+                        Interlocked.Increment(ref _quicDroppedPackets);
+                        continue;
+                    }
                     TryDesyncVoicePacket(
                         handle,
                         send,
@@ -571,20 +581,23 @@ public sealed class UdpDesyncService : IDisposable
             {
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, ZeroControlPayload, controlFrameV4, controlFrameV6, 1, baseIpId, 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, OneControlPayload, controlFrameV4, controlFrameV6, 1, (ushort)(baseIpId + 1), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 2, (ushort)(baseIpId + 2), LowDecoyTtl);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 2, (ushort)(baseIpId + 4), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 6), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload2, stun2FrameV4, stun2FrameV6, 1, (ushort)(baseIpId + 7), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 2), UltraLowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 2, (ushort)(baseIpId + 3), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 5), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 6), UltraLowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 7), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload2, stun2FrameV4, stun2FrameV6, 1, (ushort)(baseIpId + 8), 0);
             }
             else
             {
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, ZeroControlPayload, controlFrameV4, controlFrameV6, 1, baseIpId, 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, OneControlPayload, controlFrameV4, controlFrameV6, 1, (ushort)(baseIpId + 1), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 2), LowDecoyTtl);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 3), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload2, stun2FrameV4, stun2FrameV6, 1, (ushort)(baseIpId + 4), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 5), LowDecoyTtl);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 6), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 2), UltraLowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 3), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, stunPayload, stunFrameV4, stunFrameV6, 1, (ushort)(baseIpId + 4), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, StunDecoyPayload2, stun2FrameV4, stun2FrameV6, 1, (ushort)(baseIpId + 5), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 6), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 7), 0);
             }
 
             return;
@@ -630,11 +643,27 @@ public sealed class UdpDesyncService : IDisposable
                 Marshal.Copy(addrBuf, addrScratch, 0, AddressBufferSize);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, ZeroControlPayload, controlFrameV4, controlFrameV6, 1, baseIpId, 0);
                 SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, OneControlPayload, controlFrameV4, controlFrameV6, 1, (ushort)(baseIpId + 1), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 2), LowDecoyTtl);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 3), 0);
-                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 4), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 2), UltraLowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 3), LowDecoyTtl);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, dtlsPayload, dtlsFrameV4, dtlsFrameV6, 1, (ushort)(baseIpId + 4), 0);
+                SendDecoy(isIpv6, handle, send, calcChecksums, headerPeek, ipHeaderLen, decoyBuf, decoyAddrBuf, addrScratch, quicPayload, quicFrameV4, quicFrameV6, 1, (ushort)(baseIpId + 5), LowDecoyTtl);
             }
         }
+    }
+
+    private static bool ShouldDropDiscordQuic(byte[] headerPeek, int peekLen, int recvLen)
+    {
+        if (((headerPeek[0] >> 4) & 0x0F) != 4 || headerPeek[9] != 17) return false;
+        int ihl = (headerPeek[0] & 0x0F) * 4;
+        int payloadOffset = ihl + 8;
+        if (ihl < 20 || payloadOffset + 1 > peekLen) return false;
+        int udpPayloadLen = recvLen - payloadOffset;
+        if (udpPayloadLen < 1200) return false;
+        ushort dstPort = ReadUInt16Be(headerPeek, ihl + 2);
+        if (dstPort != 443) return false;
+        if ((headerPeek[payloadOffset] & 0xC0) != 0xC0) return false;
+        var dstIp = new System.Net.IPAddress(headerPeek.AsSpan(16, 4));
+        return CleanDnsService.IsKnownDiscordEdgeIp(dstIp);
     }
 
     private void SendDecoy(

@@ -1,5 +1,6 @@
 package com.discordshield.app.engine
 
+import com.discordshield.app.model.TlsFragmentMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -37,6 +38,7 @@ class SocksRelayServer(
 ) {
     enum class UpstreamMode {
         BYEDPI,
+        TIMED_FRAGMENT,
         SOCKS5,
         HTTP
     }
@@ -47,7 +49,8 @@ class SocksRelayServer(
         val port: Int = 0,
         val username: String? = null,
         val password: String? = null,
-        val routeAllThroughUpstream: Boolean = false
+        val routeAllThroughUpstream: Boolean = false,
+        val fragmentMode: TlsFragmentMode = TlsFragmentMode.NONE
     )
 
     private val running = AtomicBoolean(false)
@@ -64,6 +67,18 @@ class SocksRelayServer(
 
     fun setBackendPort(port: Int) {
         upstreamRef.set(UpstreamConfig(UpstreamMode.BYEDPI, "127.0.0.1", port, routeAllThroughUpstream = false))
+    }
+
+    fun setTimedFragment(mode: TlsFragmentMode) {
+        upstreamRef.set(
+            UpstreamConfig(
+                mode = UpstreamMode.TIMED_FRAGMENT,
+                host = "127.0.0.1",
+                port = 1,
+                routeAllThroughUpstream = false,
+                fragmentMode = mode
+            )
+        )
     }
 
     fun getBackendPort(): Int {
@@ -105,7 +120,10 @@ class SocksRelayServer(
             quicDecoy = decoyQuic,
             stunDecoy = decoyStun,
             dtlsDecoy = decoyDtls,
-            skipQuicDropProvider = { upstreamRef.get().mode != UpstreamMode.BYEDPI }
+            skipQuicDropProvider = {
+                val m = upstreamRef.get().mode
+                m != UpstreamMode.BYEDPI && m != UpstreamMode.TIMED_FRAGMENT
+            }
         ).also { it.resetCounters() }
 
         val listener = ServerSocket()
@@ -245,7 +263,31 @@ class SocksRelayServer(
                     return
                 }
 
-                val candidates = dnsService.resolveIPv4Candidates(host, bp).take(3)
+                if (cfg.mode == UpstreamMode.TIMED_FRAGMENT) {
+                    val candidates = dnsService.resolveIPv4Candidates(host, 0).take(4)
+                    for (ip in candidates) {
+                        val upstream = connectDirect(ip, port)
+                        if (upstream != null) {
+                            proxiedConnections.incrementAndGet()
+                            upstream.use {
+                                writeSocksReply(clientOut, 0x00)
+                                val firstPacket = readInitialPeek(client, clientIn, port == 443)
+                                if (firstPacket != null && firstPacket.isNotEmpty()) {
+                                    TimedTlsFragmenter.writeInitialPayload(it.getOutputStream(), firstPacket, cfg.fragmentMode)
+                                }
+                                relayBidirectional(client, clientIn, clientOut, it)
+                            }
+                            return
+                        }
+                        dnsService.reportIpFailure(host, ip)
+                    }
+                    failedConnections.incrementAndGet()
+                    DiagnosticTracker.recordRelayError("frag $host:$port failed")
+                    writeSocksReply(clientOut, 0x05)
+                    return
+                }
+
+                val candidates = dnsService.resolveIPv4Candidates(host, bp).take(4)
                 val attempts = mutableListOf<Pair<Inet4Address?, ByteArray>>()
                 for (ip in candidates) {
                     attempts.add(ip to buildIpRequest(0x01, ip.address, port))
@@ -335,7 +377,7 @@ class SocksRelayServer(
             return
         }
 
-        if (cfg.mode == UpstreamMode.BYEDPI &&
+        if ((cfg.mode == UpstreamMode.BYEDPI || cfg.mode == UpstreamMode.TIMED_FRAGMENT) &&
             telegramRelay != null &&
             telegramRelay.shouldProxyDirect() &&
             TelegramMtProxyRelay.isTelegramPort(port) &&
@@ -362,9 +404,20 @@ class SocksRelayServer(
                 val dialed = if (cfg.mode == UpstreamMode.BYEDPI) {
                     var s = connectSocks5Backend(cfg.host, cfg.port, null, null, buildIpRequest(atyp, rawAddr, port), protect = false)
                     if (s == null && sniffedHost != null) {
-                        val candidates = dnsService.resolveIPv4Candidates(sniffedHost, bp).take(3)
+                        val candidates = dnsService.resolveIPv4Candidates(sniffedHost, bp).take(4)
                         for (cand in candidates) {
                             s = connectSocks5Backend(cfg.host, cfg.port, null, null, buildIpRequest(0x01, cand.address, port), protect = false)
+                            if (s != null) break
+                            dnsService.reportIpFailure(sniffedHost, cand)
+                        }
+                    }
+                    s
+                } else if (cfg.mode == UpstreamMode.TIMED_FRAGMENT) {
+                    var s = connectDirect(ip, port)
+                    if (s == null && sniffedHost != null) {
+                        val candidates = dnsService.resolveIPv4Candidates(sniffedHost, 0).take(4)
+                        for (cand in candidates) {
+                            s = connectDirect(cand, port)
                             if (s != null) break
                             dnsService.reportIpFailure(sniffedHost, cand)
                         }
@@ -388,8 +441,12 @@ class SocksRelayServer(
             if (upstream == null) return
             upstream.use {
                 val upOut = it.getOutputStream()
-                upOut.write(firstPacket)
-                upOut.flush()
+                if (useUpstream && cfg.mode == UpstreamMode.TIMED_FRAGMENT) {
+                    TimedTlsFragmenter.writeInitialPayload(upOut, firstPacket, cfg.fragmentMode)
+                } else {
+                    upOut.write(firstPacket)
+                    upOut.flush()
+                }
                 relayBidirectional(client, clientIn, clientOut, it)
             }
             return
@@ -623,7 +680,7 @@ class SocksRelayServer(
                 port,
                 protect = !isLoopback
             )
-            UpstreamMode.BYEDPI -> null
+            UpstreamMode.BYEDPI, UpstreamMode.TIMED_FRAGMENT -> null
         }
     }
 
@@ -653,7 +710,7 @@ class SocksRelayServer(
                 port,
                 protect = !isLoopback
             )
-            UpstreamMode.BYEDPI -> null
+            UpstreamMode.BYEDPI, UpstreamMode.TIMED_FRAGMENT -> null
         }
     }
 
@@ -662,7 +719,7 @@ class SocksRelayServer(
         return try {
             socket.tcpNoDelay = true
             socketProtector?.invoke(socket)
-            socket.connect(InetSocketAddress(ip, port), 4500)
+            socket.connect(InetSocketAddress(ip, port), 2600)
             socket
         } catch (_: Exception) {
             try { socket.close() } catch (_: Exception) {}
@@ -675,7 +732,7 @@ class SocksRelayServer(
         return try {
             socket.tcpNoDelay = true
             socketProtector?.invoke(socket)
-            socket.connect(InetSocketAddress(host, port), 4500)
+            socket.connect(InetSocketAddress(host, port), 2600)
             socket
         } catch (_: Exception) {
             try { socket.close() } catch (_: Exception) {}
@@ -695,7 +752,7 @@ class SocksRelayServer(
         return try {
             socket.tcpNoDelay = true
             if (protect) socketProtector?.invoke(socket)
-            socket.connect(InetSocketAddress(proxyHost, proxyPort), 4000)
+            socket.connect(InetSocketAddress(proxyHost, proxyPort), 2600)
             socket.soTimeout = 5000
             val out = socket.getOutputStream()
             val input = DataInputStream(socket.getInputStream())

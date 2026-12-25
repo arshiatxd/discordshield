@@ -1,9 +1,16 @@
 package com.discordshield.app.model
 
+enum class TlsFragmentMode {
+    NONE,
+    SNI_TIMED,
+    MICRO_TIMED
+}
+
 data class BypassStrategy(
     val label: String,
-    val proxyArgs: List<String>,
-    val cellularFriendly: Boolean = false
+    val proxyArgs: List<String> = emptyList(),
+    val cellularFriendly: Boolean = false,
+    val fragmentMode: TlsFragmentMode = TlsFragmentMode.NONE
 )
 
 data class RegionOption(

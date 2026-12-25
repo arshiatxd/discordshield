@@ -34,6 +34,7 @@ import com.discordshield.app.engine.XrayRunner
 import com.discordshield.app.model.BypassStrategy
 import com.discordshield.app.model.ConnectionPhase
 import com.discordshield.app.model.RegionOption
+import com.discordshield.app.model.TlsFragmentMode
 import com.discordshield.app.model.TunnelUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -288,26 +289,33 @@ class DiscordShieldVpnService : VpnService() {
                         }
 
                         val stepStart = System.currentTimeMillis()
-                        val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
-                        relay.setBackendPort(backendPort)
-
-                        val fullArgs = buildList {
-                            add(strategy.proxyArgs.first())
-                            add("-i")
-                            add("127.0.0.1")
-                            add("-p")
-                            add(backendPort.toString())
-                            addAll(strategy.proxyArgs.drop(1))
-                        }.toTypedArray()
-
-                        startByeDpi(fullArgs)
-                        val alive = waitForLoopbackPort(backendPort, if (multiStep) 1400L else 1800L)
-                        if (!alive) {
-                            val elapsed = System.currentTimeMillis() - stepStart
-                            failure = "Proxy engine exited"
-                            diagnostics.recordStep(region.code, strategy.label, false, elapsed, false, failure)
+                        val alive: Boolean
+                        if (strategy.fragmentMode != TlsFragmentMode.NONE) {
                             stopByeDpiSync()
-                            continue
+                            relay.setTimedFragment(strategy.fragmentMode)
+                            alive = true
+                        } else {
+                            val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
+                            relay.setBackendPort(backendPort)
+
+                            val fullArgs = buildList {
+                                add(strategy.proxyArgs.first())
+                                add("-i")
+                                add("127.0.0.1")
+                                add("-p")
+                                add(backendPort.toString())
+                                addAll(strategy.proxyArgs.drop(1))
+                            }.toTypedArray()
+
+                            startByeDpi(fullArgs)
+                            alive = waitForLoopbackPort(backendPort, if (multiStep) 1400L else 1800L)
+                            if (!alive) {
+                                val elapsed = System.currentTimeMillis() - stepStart
+                                failure = "Proxy engine exited"
+                                diagnostics.recordStep(region.code, strategy.label, false, elapsed, false, failure)
+                                stopByeDpiSync()
+                                continue
+                            }
                         }
 
                         _uiState.update { it.copy(buttonText = "Verifying...") }
@@ -584,23 +592,28 @@ class DiscordShieldVpnService : VpnService() {
         val queue = buildStrategyQueue(selected, isCellular, networkKey)
         for ((region, strategy) in queue) {
             if (_uiState.value.phase != ConnectionPhase.CONNECTED || isCustomSession) return
-            val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
-            val fullArgs = buildList {
-                add(strategy.proxyArgs.first())
-                add("-i")
-                add("127.0.0.1")
-                add("-p")
-                add(backendPort.toString())
-                addAll(strategy.proxyArgs.drop(1))
-            }.toTypedArray()
-
-            startByeDpi(fullArgs)
-            val alive = waitForLoopbackPort(backendPort, 1400L)
-            if (!alive) {
+            if (strategy.fragmentMode != TlsFragmentMode.NONE) {
                 stopByeDpiSync()
-                continue
+                relay.setTimedFragment(strategy.fragmentMode)
+            } else {
+                val backendPort = SocksRelayServer.reserveFreeLoopbackPort()
+                val fullArgs = buildList {
+                    add(strategy.proxyArgs.first())
+                    add("-i")
+                    add("127.0.0.1")
+                    add("-p")
+                    add(backendPort.toString())
+                    addAll(strategy.proxyArgs.drop(1))
+                }.toTypedArray()
+
+                startByeDpi(fullArgs)
+                val alive = waitForLoopbackPort(backendPort, 1400L)
+                if (!alive) {
+                    stopByeDpiSync()
+                    continue
+                }
+                relay.setBackendPort(backendPort)
             }
-            relay.setBackendPort(backendPort)
             val result = verifier.verify(1)
             if (result.success) {
                 activeRegionCode = region.code

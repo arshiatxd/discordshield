@@ -104,7 +104,11 @@ public sealed class CleanDnsService : IDisposable
         "162.159.136.232",
         "162.159.137.232",
         "162.159.138.232",
-        "162.159.128.233"
+        "162.159.128.233",
+        "162.159.129.233",
+        "162.159.130.233",
+        "162.159.133.233",
+        "162.159.134.233"
     };
 
     private static readonly string[] DiscordStaticIps = new[]
@@ -705,6 +709,48 @@ public sealed class CleanDnsService : IDisposable
 
     public static bool IsDiscordEdgeHost(string host) => GetFallbackPool(host) is not null;
 
+    public static bool IsKnownDiscordEdgeIp(IPAddress address)
+    {
+        if (address is null || address.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return false;
+        }
+
+        Span<byte> b = stackalloc byte[4];
+        if (!address.TryWriteBytes(b, out _))
+        {
+            return false;
+        }
+
+        return (b[0] == 162 && b[1] == 159 && b[2] >= 128 && b[2] <= 143)
+            || (b[0] == 34 && b[1] == 54 && b[2] == 86 && b[3] == 23)
+            || (b[0] == 34 && b[1] == 126 && b[2] == 224 && b[3] == 98)
+            || (b[0] == 34 && b[1] == 126 && b[2] == 226 && b[3] == 51)
+            || (b[0] == 104 && b[1] == 18 && b[2] == 48 && b[3] == 115)
+            || (b[0] == 104 && b[1] == 18 && b[2] == 52 && b[3] == 172);
+    }
+
+    private IPAddress[] MergeWithEdgeFallbacks(string normalized, IPAddress[] resolved)
+    {
+        if (!TryGetFallbackPool(normalized, out var pool) || pool.Length == 0)
+        {
+            return resolved;
+        }
+
+        var merged = new List<IPAddress>(resolved.Length + 3);
+        merged.AddRange(resolved);
+        int added = 0;
+        for (int i = 0; i < pool.Length && added < 3; i++)
+        {
+            if (!merged.Contains(pool[i]))
+            {
+                merged.Add(pool[i]);
+                added++;
+            }
+        }
+        return merged.ToArray();
+    }
+
     public bool TryGetFallbackIp(string host, out IPAddress? fallbackIp)
     {
         if (TryGetFallbackPool(host, out var ips) && ips.Length > 0)
@@ -938,8 +984,9 @@ public sealed class CleanDnsService : IDisposable
             {
                 Interlocked.Increment(ref _dohResolutionCount);
                 _lastDohSummary = winner.Summary;
-                _cache[normalized] = (winner.Ips, DateTimeOffset.UtcNow.AddMinutes(10));
-                return winner.Ips;
+                var enriched = MergeWithEdgeFallbacks(normalized, winner.Ips);
+                _cache[normalized] = (enriched, DateTimeOffset.UtcNow.AddMinutes(10));
+                return enriched;
             }
 
             dohAuthoritativeEmpty = dohTask.IsCompletedSuccessfully && dohTask.Result;
@@ -951,8 +998,9 @@ public sealed class CleanDnsService : IDisposable
             {
                 Interlocked.Increment(ref _dohResolutionCount);
                 _lastDohSummary = publicResult.Summary;
-                _cache[normalized] = (publicResult.Ips, DateTimeOffset.UtcNow.AddMinutes(10));
-                return publicResult.Ips;
+                var enriched = MergeWithEdgeFallbacks(normalized, publicResult.Ips);
+                _cache[normalized] = (enriched, DateTimeOffset.UtcNow.AddMinutes(10));
+                return enriched;
             }
         }
 

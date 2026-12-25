@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 set /p APP_VERSION=<VERSION
-if not defined APP_VERSION set "APP_VERSION=2.0.3"
+if not defined APP_VERSION set "APP_VERSION=2.0.4"
 
 echo [1/5] Publishing Discord Shield v%APP_VERSION% x64 binaries...
 if exist "publish\Core" rmdir /s /q "publish\Core"

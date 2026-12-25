@@ -1,5 +1,6 @@
 package com.discordshield.app.engine
 
+import com.discordshield.app.model.TlsFragmentMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,6 +26,10 @@ class RegionCatalogTest {
 
     @Test
     fun everyRegionStrategyIsDualStackAndHasCellularOptions() {
+        val iran = RegionCatalog.find("IR")
+        assertTrue(iran.strategies.any { it.fragmentMode == TlsFragmentMode.SNI_TIMED })
+        assertTrue(iran.strategies.any { it.fragmentMode == TlsFragmentMode.MICRO_TIMED })
+
         for (region in RegionCatalog.all.filter { it.code != RegionCatalog.AUTO_CODE }) {
             assertTrue(region.strategies.isNotEmpty())
             assertTrue("Missing cellular strategy for ${region.code}", region.strategies.any { it.cellularFriendly })
@@ -38,8 +43,9 @@ class RegionCatalogTest {
             assertEquals(region.strategies.size, orderedBroadband.size)
 
             for (strategy in region.strategies) {
+                if (strategy.fragmentMode != TlsFragmentMode.NONE) continue
                 val joined = strategy.proxyArgs.joinToString(" ")
-                assertTrue(joined.contains("-L 1"))
+                assertTrue(joined.contains("-L 3"))
                 assertFalse(joined.contains("-Q orig"))
                 assertFalse(joined.contains("-I 0.0.0.0"))
             }

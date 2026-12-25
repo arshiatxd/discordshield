@@ -2,6 +2,7 @@ package com.discordshield.app.engine
 
 import com.discordshield.app.model.BypassStrategy
 import com.discordshield.app.model.RegionOption
+import com.discordshield.app.model.TlsFragmentMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -27,10 +28,28 @@ object RegionCatalog {
             description = "Home & Cellular DPI Split + DoH + Voice",
             strategies = listOf(
                 BypassStrategy(
+                    label = "Timed SNI Fragment (Shatel / Sabanet / TD-LTE)",
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
+                ),
+                BypassStrategy(
+                    label = "Timed Micro-Fragment (Sabanet / TCI / MobinNet)",
+                    fragmentMode = TlsFragmentMode.MICRO_TIMED
+                ),
+                BypassStrategy(
+                    label = "Cellular Timed SNI (MCI / Irancell / Rightel)",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
+                ),
+                BypassStrategy(
+                    label = "Cellular Timed Micro (Strict Mobile)",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.MICRO_TIMED
+                ),
+                BypassStrategy(
                     label = "Cellular Micro-Split + OOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -40,7 +59,7 @@ object RegionCatalog {
                     label = "MCI / Irancell / Rightel (Disorder)",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-d", "1+s", "-s", "2+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.aparat.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:2:8+s", "-o", "1", "-M", "h,d"
@@ -49,7 +68,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Multi-ISP (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d",
@@ -59,7 +78,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Shatel / TCI / Asiatech",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.arvancloud.ir", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-d", "1+s", "-s", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-o", "1", "-M", "h,d"
@@ -68,7 +87,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Domestic SNI (Digikala / Divar)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.digikala.com", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "divar.ir", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -78,7 +97,7 @@ object RegionCatalog {
                     label = "Domestic SNI (Low TTL)",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-f", "-1+s", "-t", "2", "-Q", "rand", "-n", "www.digikala.com", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1:4:8+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "torob.com", "-M", "h,d"
                     )
@@ -86,7 +105,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Forward Fake SNI",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "2", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "8", "-Q", "rand", "-n", "www.google.com", "-M", "h,d",
                         "-A", "t,s", "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "10", "-Q", "rand", "-n", "cdn.jsdelivr.net", "-M", "h,d"
                     )
@@ -103,7 +122,7 @@ object RegionCatalog {
                     label = "Cellular Micro-Split + DisOOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -112,7 +131,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "TT / BTK (Low-TTL Fake + Split)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.google.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
@@ -121,7 +140,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-s", "1+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
@@ -131,10 +150,15 @@ object RegionCatalog {
                     label = "Adaptive Low-TTL + OOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-d", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.google.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         ),
@@ -148,7 +172,7 @@ object RegionCatalog {
                     label = "Cellular DisOOB + Micro-Split",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.google.com", "-M", "h,d"
@@ -157,7 +181,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "TSPU Fake + Disorder",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-f", "-1+s", "-t", "5", "-Q", "rand", "-n", "www.google.com", "-M", "h,d"
                     )
@@ -166,10 +190,15 @@ object RegionCatalog {
                     label = "TSPU Multi-Split + OOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:4:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         ),
@@ -183,7 +212,7 @@ object RegionCatalog {
                     label = "Cellular Micro-Split + OOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -192,7 +221,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Voice + Media)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -201,10 +230,15 @@ object RegionCatalog {
                     label = "Adaptive Fake SNI (Low TTL)",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.cloudflare.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         ),
@@ -218,7 +252,7 @@ object RegionCatalog {
                     label = "Cellular Micro-Split + DisOOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -227,7 +261,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -236,10 +270,15 @@ object RegionCatalog {
                     label = "Adaptive Multi-Split",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-d", "1+s", "-s", "1:4:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         ),
@@ -253,7 +292,7 @@ object RegionCatalog {
                     label = "Cellular Micro-Split + DisOOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -262,7 +301,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Disorder + Fake)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-f", "-1+s", "-t", "6", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d"
                     )
@@ -271,10 +310,15 @@ object RegionCatalog {
                     label = "Multi-Split (Low TTL)",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:6:4+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "speed.cloudflare.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         ),
@@ -288,7 +332,7 @@ object RegionCatalog {
                     label = "Cellular Micro-Split + DisOOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -297,7 +341,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -306,10 +350,15 @@ object RegionCatalog {
                     label = "Multi-Split + OOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-d", "1+s", "-s", "1:4:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         ),
@@ -323,7 +372,7 @@ object RegionCatalog {
                     label = "Cellular Micro-Split + DisOOB",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1:2:8+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-q", "1", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
@@ -332,7 +381,7 @@ object RegionCatalog {
                 BypassStrategy(
                     label = "Primary (Split + Disorder)",
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-s", "1+s", "-d", "3+s", "-M", "h,d",
                         "-A", "torst,ssl_err", "-o", "1", "-M", "h,d"
                     )
@@ -341,10 +390,15 @@ object RegionCatalog {
                     label = "Adaptive OOB (Low TTL)",
                     cellularFriendly = true,
                     proxyArgs = listOf(
-                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "1",
+                        "ciadpi", "-K", "t,h", "-T", "1", "-L", "3", "-u", "3600",
                         "-r", "1+s", "-d", "1+s", "-f", "-1+s", "-t", "3", "-Q", "rand", "-n", "www.cloudflare.com", "-M", "h,d",
                         "-A", "torst,ssl_err", "-r", "1+s", "-o", "1", "-M", "h,d"
                     )
+                ),
+                BypassStrategy(
+                    label = "Timed SNI Fragment",
+                    cellularFriendly = true,
+                    fragmentMode = TlsFragmentMode.SNI_TIMED
                 )
             )
         )
@@ -406,7 +460,7 @@ object RegionCatalog {
                 val conn = URL("https://1.1.1.1/cdn-cgi/trace").openConnection() as HttpURLConnection
                 conn.connectTimeout = 900
                 conn.readTimeout = 900
-                conn.setRequestProperty("User-Agent", "DiscordShield/2.0.3")
+                conn.setRequestProperty("User-Agent", "DiscordShield/2.0.4")
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
                 val locLine = body.lineSequence().firstOrNull { it.startsWith("loc=", ignoreCase = true) }

@@ -8,9 +8,9 @@ plugins {
 
 val rootVersionFile = rootProject.file("../VERSION")
 val shieldVersion = if (rootVersionFile.exists()) {
-    rootVersionFile.readText().trim().ifEmpty { "2.0.3" }
+    rootVersionFile.readText().trim().ifEmpty { "2.0.4" }
 } else {
-    "2.0.3"
+    "2.0.4"
 }
 
 val versionParts = shieldVersion.split(".").mapNotNull { it.toIntOrNull() }

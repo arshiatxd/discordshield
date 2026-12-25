@@ -87,8 +87,9 @@ class CleanDnsService(
 
             val finalResult = if (resolved.isNotEmpty()) {
                 dohResolutionCount.incrementAndGet()
-                cache[normalized] = CacheEntry(resolved, System.currentTimeMillis() + 600_000L)
-                resolved
+                val enriched = mergeWithEdgeFallbacks(normalized, resolved)
+                cache[normalized] = CacheEntry(enriched, System.currentTimeMillis() + 600_000L)
+                enriched
             } else {
                 val fallback = getFallbackPool(normalized)
                 if (fallback.isNotEmpty()) {
@@ -295,6 +296,22 @@ class CleanDnsService(
         }
     }
 
+    private fun mergeWithEdgeFallbacks(host: String, resolved: List<Inet4Address>): List<Inet4Address> {
+        val pool = getFallbackPool(host)
+        if (pool.isEmpty()) return resolved
+        val merged = ArrayList<Inet4Address>(resolved.size + 3)
+        merged.addAll(resolved)
+        var added = 0
+        for (ip in pool) {
+            if (!merged.contains(ip)) {
+                merged.add(ip)
+                added++
+                if (added >= 3) break
+            }
+        }
+        return merged
+    }
+
     fun getFallbackPool(host: String): List<Inet4Address> {
         val normalized = host.trim().trimEnd('.').lowercase(Locale.US)
         val raw = when {
@@ -414,7 +431,8 @@ class CleanDnsService(
         )
         private val cloudflareEdgeIps = arrayOf(
             "162.159.135.232", "162.159.136.232", "162.159.137.232",
-            "162.159.138.232", "162.159.128.233"
+            "162.159.138.232", "162.159.128.233", "162.159.129.233",
+            "162.159.130.233", "162.159.133.233", "162.159.134.233"
         )
         private val staticIps = arrayOf("34.54.86.23")
         private val staticEdgeIps = arrayOf("34.126.224.98")

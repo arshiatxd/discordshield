@@ -32,7 +32,7 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "2.0.3";
+        private const string AppVersion = "2.0.4";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
         private const string RegistryMinimizeToTrayValue = "MinimizeToTray";
@@ -1145,6 +1145,7 @@ namespace DiscordTunnel
                 int connectedBackendPort = 0;
                 bool connected = false;
                 bool connectedEngineEnabled = false;
+                bool connectedTimedFragment = false;
 
                 for (int i = 0; i < steps.Count && !connected; i++)
                 {
@@ -1158,12 +1159,12 @@ namespace DiscordTunnel
 
                     var stepWatch = Stopwatch.StartNew();
                     int backendPort = SocksRelayService.ReserveFreeLoopbackPort();
-                    _socksRelay.BackendPort = backendPort;
 
                     LaunchEngines(strategy, backendPort);
-                    await Task.Delay(multiStep ? 650 : 850, token);
+                    bool usesTimedFragment = strategy.FragmentMode != TlsFragmentMode.None;
+                    await Task.Delay(usesTimedFragment ? (multiStep ? 250 : 350) : (multiStep ? 650 : 850), token);
 
-                    bool proxyAlive = IsEngineAlive(_proxyProcess);
+                    bool proxyAlive = usesTimedFragment ? _socksRelay.IsListening : IsEngineAlive(_proxyProcess);
                     bool engineEnabled = !string.IsNullOrWhiteSpace(strategy.EngineArguments);
                     if (_tunnelLayerBlocked)
                     {
@@ -1208,6 +1209,7 @@ namespace DiscordTunnel
                         latency = result.LatencyMs;
                         connectedBackendPort = backendPort;
                         connectedEngineEnabled = engineEnabled;
+                        connectedTimedFragment = usesTimedFragment;
                         _activeRegionCode = region.Code;
                         _activeStrategyLabel = strategy.Label;
                         _activeProfileName = isAuto ? $"Auto ({region.ShortName})" : $"{region.ShortName} \u2022 {strategy.Label}";
@@ -1228,21 +1230,24 @@ namespace DiscordTunnel
                 token.ThrowIfCancellationRequested();
 
                 Process? watched = IsEngineAlive(_proxyProcess) ? _proxyProcess : null;
-                if (connected && watched != null)
+                if (connected && (watched != null || connectedTimedFragment))
                 {
-                    AttachEngineExitWatcher(watched);
+                    if (watched != null)
+                    {
+                        AttachEngineExitWatcher(watched);
+                    }
                     bool engineAliveNow = IsEngineAlive(_tunnelProcess);
                     if (engineAliveNow)
                     {
                         AttachTunnelDriverExitWatcher(_tunnelProcess!);
                     }
-                    bool dnsGateStarted = _dnsGate.Start(_coreDir, connectedBackendPort);
+                    bool dnsGateStarted = _dnsGate.Start(_coreDir, connectedTimedFragment ? 0 : connectedBackendPort);
                     if (dnsGateStarted)
                     {
                         _ = Task.Run(SystemUtilities.FlushDnsCache);
                     }
                     _diagnostics.SetDnsGate(dnsGateStarted || _dnsGate.IsActive, _dnsGate.InterceptedQueries, _dnsGate.AnsweredQueries, _dnsGate.LastErrorCode);
-                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, dtlsOnly: engineAliveNow, regionCode: _activeRegionCode);
+                    bool udpDesyncStarted = _udpDesync.Start(_coreDir, dtlsOnly: false, regionCode: _activeRegionCode);
                     _diagnostics.SetUdpDesync(
                         udpDesyncStarted || _udpDesync.IsActive,
                         _udpDesync.DesyncedPackets,
@@ -1251,10 +1256,11 @@ namespace DiscordTunnel
                         _udpDesync.StunPackets,
                         _udpDesync.DtlsPackets,
                         _udpDesync.Ipv6Packets,
-                        _udpDesync.DtlsOnlyMode);
+                        _udpDesync.DtlsOnlyMode,
+                        _udpDesync.QuicDroppedPackets);
                     _routeMemory.RecordSuccess(_currentNetworkKey, _activeRegionCode, _activeStrategyLabel);
                     _diagnostics.SetRouteMemoryStatus($"{_activeRegionCode}/{_activeStrategyLabel}");
-                    _ = _dnsService.PrewarmAsync(connectedBackendPort, CancellationToken.None);
+                    _ = _dnsService.PrewarmAsync(connectedTimedFragment ? 0 : connectedBackendPort, CancellationToken.None);
                     _diagnostics.SetBridgeStatus(SystemUtilities.DeployDiscordBridge(_coreDir));
                     SystemUtilities.EnableBrowserProxy();
                     _telegramProxy.StartBackgroundProbe(1080);
@@ -1381,10 +1387,18 @@ namespace DiscordTunnel
             _tunnelProcess = null;
             _tunnelLayerBlocked = false;
 
-            if (File.Exists(_proxyPath))
+            if (strategy.FragmentMode != TlsFragmentMode.None)
             {
-                string proxyArgs = $"-i 127.0.0.1 -p {backendPort} {strategy.ProxyArguments}";
-                _proxyProcess = Process.Start(CreateHiddenStartInfo(_proxyPath, proxyArgs));
+                _socksRelay.ConfigureTimedFragment(strategy.FragmentMode);
+            }
+            else
+            {
+                _socksRelay.BackendPort = backendPort;
+                if (File.Exists(_proxyPath))
+                {
+                    string proxyArgs = $"-i 127.0.0.1 -p {backendPort} {strategy.ProxyArguments}";
+                    _proxyProcess = Process.Start(CreateHiddenStartInfo(_proxyPath, proxyArgs));
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(strategy.EngineArguments) && File.Exists(_enginePath))
@@ -1519,7 +1533,8 @@ namespace DiscordTunnel
                             _udpDesync.StunPackets,
                             _udpDesync.DtlsPackets,
                             _udpDesync.Ipv6Packets,
-                            _udpDesync.DtlsOnlyMode);
+                            _udpDesync.DtlsOnlyMode,
+                            _udpDesync.QuicDroppedPackets);
 
                         if (latency <= 0)
                         {

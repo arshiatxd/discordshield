@@ -9,11 +9,14 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
+using DiscordTunnel.Models;
+
 public sealed class SocksRelayService : IDisposable
 {
     public enum UpstreamMode
     {
         LocalByeDpi,
+        LocalTimedFragment,
         CustomSocks5,
         CustomHttp
     }
@@ -24,6 +27,7 @@ public sealed class SocksRelayService : IDisposable
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private UpstreamMode _upstreamMode = UpstreamMode.LocalByeDpi;
+    private TlsFragmentMode _fragmentMode = TlsFragmentMode.None;
     private string _upstreamHost = "127.0.0.1";
     private int _backendPort;
     private string? _upstreamUsername;
@@ -32,8 +36,8 @@ public sealed class SocksRelayService : IDisposable
     private long _failedConnections;
     private bool _isListening;
     private bool _disposed;
-    private const int BackendAttemptTimeoutMs = 4500;
-    private const int MaxCandidateAttempts = 3;
+    private const int BackendAttemptTimeoutMs = 2600;
+    private const int MaxCandidateAttempts = 4;
 
     public SocksRelayService(CleanDnsService dnsService, int listenPort = 1080, TelegramMtProxyService? telegramProxy = null)
     {
@@ -57,6 +61,7 @@ public sealed class SocksRelayService : IDisposable
             lock (_syncRoot)
             {
                 _upstreamMode = UpstreamMode.LocalByeDpi;
+                _fragmentMode = TlsFragmentMode.None;
                 _upstreamHost = "127.0.0.1";
                 _upstreamUsername = null;
                 _upstreamPassword = null;
@@ -65,11 +70,25 @@ public sealed class SocksRelayService : IDisposable
         }
     }
 
+    public void ConfigureTimedFragment(TlsFragmentMode mode)
+    {
+        lock (_syncRoot)
+        {
+            _upstreamMode = UpstreamMode.LocalTimedFragment;
+            _fragmentMode = mode;
+            _upstreamHost = "127.0.0.1";
+            _upstreamUsername = null;
+            _upstreamPassword = null;
+            Volatile.Write(ref _backendPort, 1);
+        }
+    }
+
     public void ConfigureUpstream(UpstreamMode mode, string host, int port, string? username = null, string? password = null)
     {
         lock (_syncRoot)
         {
             _upstreamMode = mode;
+            _fragmentMode = TlsFragmentMode.None;
             _upstreamHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
             Volatile.Write(ref _backendPort, port);
             _upstreamUsername = username;
@@ -77,11 +96,11 @@ public sealed class SocksRelayService : IDisposable
         }
     }
 
-    private (UpstreamMode Mode, string Host, int Port, string? User, string? Pass) GetUpstreamSnapshot()
+    private (UpstreamMode Mode, TlsFragmentMode FragmentMode, string Host, int Port, string? User, string? Pass) GetUpstreamSnapshot()
     {
         lock (_syncRoot)
         {
-            return (_upstreamMode, _upstreamHost, Volatile.Read(ref _backendPort), _upstreamUsername, _upstreamPassword);
+            return (_upstreamMode, _fragmentMode, _upstreamHost, Volatile.Read(ref _backendPort), _upstreamUsername, _upstreamPassword);
         }
     }
 
@@ -372,7 +391,7 @@ public sealed class SocksRelayService : IDisposable
 
         Interlocked.Increment(ref _totalConnections);
 
-        if (upCfg.Mode != UpstreamMode.LocalByeDpi && cmd == 0x01)
+        if (upCfg.Mode != UpstreamMode.LocalByeDpi && upCfg.Mode != UpstreamMode.LocalTimedFragment && cmd == 0x01)
         {
             string targetHost = atyp == 0x03 && domain is not null
                 ? domain
@@ -402,6 +421,51 @@ public sealed class SocksRelayService : IDisposable
             catch { }
 
             await WriteSocks5ErrorAsync(clientStream, 0x05, token).ConfigureAwait(false);
+            return null;
+        }
+
+        if (upCfg.Mode == UpstreamMode.LocalTimedFragment && cmd == 0x01)
+        {
+            ushort targetPort = (ushort)((portHi << 8) | portLo);
+            if (atyp == 0x01)
+            {
+                var rawIpv4 = new IPAddress(addrAndPort.AsSpan(0, 4));
+                if (CleanDnsService.IsKnownIspBlockIp(rawIpv4))
+                {
+                    await WriteSocks5ErrorAsync(clientStream, 0x04, token).ConfigureAwait(false);
+                    return null;
+                }
+                if (_telegramProxy is { ShouldProxyDirect: true } && TelegramMtProxyService.IsTelegramTarget(rawIpv4, targetPort))
+                {
+                    await clientStream.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, token).ConfigureAwait(false);
+                    await clientStream.FlushAsync(token).ConfigureAwait(false);
+                    await _telegramProxy.HandleClientStreamAsync(clientStream, rawIpv4, targetPort, token).ConfigureAwait(false);
+                    return null;
+                }
+                return await ConnectTimedFragmentIpAsync(clientStream, rawIpv4, targetPort, upCfg.FragmentMode, token).ConfigureAwait(false);
+            }
+            if (atyp == 0x04)
+            {
+                var rawIpv6 = new IPAddress(addrAndPort.AsSpan(0, 16));
+                if (CleanDnsService.IsKnownIspBlockIp(rawIpv6))
+                {
+                    await WriteSocks5ErrorAsync(clientStream, 0x04, token).ConfigureAwait(false);
+                    return null;
+                }
+                if (_telegramProxy is { ShouldProxyDirect: true } && TelegramMtProxyService.IsTelegramTarget(rawIpv6, targetPort))
+                {
+                    await clientStream.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, token).ConfigureAwait(false);
+                    await clientStream.FlushAsync(token).ConfigureAwait(false);
+                    await _telegramProxy.HandleClientStreamAsync(clientStream, rawIpv6, targetPort, token).ConfigureAwait(false);
+                    return null;
+                }
+                return await ConnectTimedFragmentIpAsync(clientStream, rawIpv6, targetPort, upCfg.FragmentMode, token).ConfigureAwait(false);
+            }
+            if (atyp == 0x03 && domain is not null)
+            {
+                return await ConnectTimedFragmentDomainAsync(clientStream, domain, targetPort, upCfg.FragmentMode, isSocks5: true, token).ConfigureAwait(false);
+            }
+            await WriteSocks5ErrorAsync(clientStream, 0x08, token).ConfigureAwait(false);
             return null;
         }
 
@@ -613,6 +677,56 @@ public sealed class SocksRelayService : IDisposable
         TcpClient? upstream = null;
         try
         {
+            if (upCfg.Mode == UpstreamMode.LocalTimedFragment)
+            {
+                if (isConnect && IPAddress.TryParse(host, out var literalFrag) && _telegramProxy is { ShouldProxyDirect: true } && TelegramMtProxyService.IsTelegramTarget(literalFrag, port))
+                {
+                    byte[] establishedTg = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                    await clientStream.WriteAsync(establishedTg, token).ConfigureAwait(false);
+                    await clientStream.FlushAsync(token).ConfigureAwait(false);
+                    await _telegramProxy.HandleClientStreamAsync(clientStream, literalFrag, port, token).ConfigureAwait(false);
+                    return null;
+                }
+
+                upstream = await ConnectDirectWithFailoverAsync(host, port, token).ConfigureAwait(false);
+                if (upstream is null)
+                {
+                    await WriteHttpErrorAsync(clientStream, "502 Bad Gateway", token).ConfigureAwait(false);
+                    return null;
+                }
+
+                var fragStream = upstream.GetStream();
+                if (isConnect)
+                {
+                    byte[] established = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                    await clientStream.WriteAsync(established, token).ConfigureAwait(false);
+                    await clientStream.FlushAsync(token).ConfigureAwait(false);
+                    if (totalLen > headerEnd)
+                    {
+                        await TimedTlsFragmenter.WriteInitialPayloadAsync(fragStream, headerBuffer[headerEnd..totalLen], upCfg.FragmentMode, token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        byte[]? first = await ReadInitialChunkAsync(clientStream, token).ConfigureAwait(false);
+                        if (first is { Length: > 0 })
+                        {
+                            await TimedTlsFragmenter.WriteInitialPayloadAsync(fragStream, first, upCfg.FragmentMode, token).ConfigureAwait(false);
+                        }
+                    }
+                }
+                else if (rewrittenRequest is not null)
+                {
+                    byte[] forwardHeaderBytes = Encoding.ASCII.GetBytes(rewrittenRequest);
+                    await TimedTlsFragmenter.WriteInitialPayloadAsync(fragStream, forwardHeaderBytes, upCfg.FragmentMode, token).ConfigureAwait(false);
+                    if (totalLen > headerEnd)
+                    {
+                        await fragStream.WriteAsync(headerBuffer.AsMemory(headerEnd, totalLen - headerEnd), token).ConfigureAwait(false);
+                        await fragStream.FlushAsync(token).ConfigureAwait(false);
+                    }
+                }
+                return upstream;
+            }
+
             if (upCfg.Mode == UpstreamMode.CustomSocks5)
             {
                 byte[] domReq = BuildSocks5DomainRequest(0x01, 0x00, host, (byte)(port >> 8), (byte)(port & 0xFF));
@@ -774,6 +888,161 @@ public sealed class SocksRelayService : IDisposable
         sb.Append("\r\n");
         rewrittenRequest = sb.ToString();
         return !string.IsNullOrEmpty(host);
+    }
+
+    private async Task<TcpClient?> ConnectTimedFragmentDomainAsync(
+        NetworkStream clientStream,
+        string host,
+        ushort port,
+        TlsFragmentMode mode,
+        bool isSocks5,
+        CancellationToken token)
+    {
+        TcpClient? upstream = await ConnectDirectWithFailoverAsync(host, port, token).ConfigureAwait(false);
+        if (upstream is null)
+        {
+            if (isSocks5)
+            {
+                await WriteSocks5ErrorAsync(clientStream, 0x05, token).ConfigureAwait(false);
+            }
+            return null;
+        }
+
+        try
+        {
+            await clientStream.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, token).ConfigureAwait(false);
+            await clientStream.FlushAsync(token).ConfigureAwait(false);
+            byte[]? first = await ReadInitialChunkAsync(clientStream, token).ConfigureAwait(false);
+            if (first is { Length: > 0 })
+            {
+                await TimedTlsFragmenter.WriteInitialPayloadAsync(upstream.GetStream(), first, mode, token).ConfigureAwait(false);
+            }
+            return upstream;
+        }
+        catch
+        {
+            upstream.Dispose();
+            return null;
+        }
+    }
+
+    private async Task<TcpClient?> ConnectTimedFragmentIpAsync(
+        NetworkStream clientStream,
+        IPAddress targetIp,
+        ushort port,
+        TlsFragmentMode mode,
+        CancellationToken token)
+    {
+        var upstream = new TcpClient(targetIp.AddressFamily) { NoDelay = true };
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cts.CancelAfter(BackendAttemptTimeoutMs);
+            await upstream.ConnectAsync(targetIp, port, cts.Token).ConfigureAwait(false);
+            await clientStream.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, token).ConfigureAwait(false);
+            await clientStream.FlushAsync(token).ConfigureAwait(false);
+            byte[]? first = await ReadInitialChunkAsync(clientStream, token).ConfigureAwait(false);
+            if (first is { Length: > 0 })
+            {
+                await TimedTlsFragmenter.WriteInitialPayloadAsync(upstream.GetStream(), first, mode, token).ConfigureAwait(false);
+            }
+            return upstream;
+        }
+        catch
+        {
+            upstream.Dispose();
+            Interlocked.Increment(ref _failedConnections);
+            DiagnosticTracker.RecordRelayError($"frag-ip {targetIp}:{port} failed");
+            await WriteSocks5ErrorAsync(clientStream, 0x05, token).ConfigureAwait(false);
+            return null;
+        }
+    }
+
+    private async Task<TcpClient?> ConnectDirectWithFailoverAsync(string host, ushort port, CancellationToken token)
+    {
+        IPAddress[] candidates = Array.Empty<IPAddress>();
+        if (IPAddress.TryParse(host, out var literalIp))
+        {
+            candidates = new[] { literalIp };
+        }
+        else
+        {
+            try
+            {
+                candidates = await _dnsService.ResolveIPv4CandidatesAsync(host, 0, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch { }
+        }
+
+        int tries = Math.Min(candidates.Length, MaxCandidateAttempts);
+        for (int i = 0; i < tries; i++)
+        {
+            var ip = candidates[i];
+            if (ip.AddressFamily == AddressFamily.InterNetwork && CleanDnsService.IsPoisonedOrInvalidIPv4(ip)) continue;
+            var client = new TcpClient(ip.AddressFamily) { NoDelay = true };
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            attemptCts.CancelAfter(BackendAttemptTimeoutMs);
+            try
+            {
+                await client.ConnectAsync(ip, port, attemptCts.Token).ConfigureAwait(false);
+                return client;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                client.Dispose();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                client.Dispose();
+                Interlocked.Increment(ref _failedConnections);
+                DiagnosticTracker.RecordRelayError($"frag {host}:{port} -> {ip}: {ex.GetType().Name}");
+                _dnsService.ReportIpFailure(host, ip);
+            }
+        }
+
+        if (candidates.Length == 0)
+        {
+            var fallback = new TcpClient { NoDelay = true };
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            attemptCts.CancelAfter(BackendAttemptTimeoutMs);
+            try
+            {
+                await fallback.ConnectAsync(host, port, attemptCts.Token).ConfigureAwait(false);
+                return fallback;
+            }
+            catch
+            {
+                fallback.Dispose();
+                Interlocked.Increment(ref _failedConnections);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<byte[]?> ReadInitialChunkAsync(NetworkStream stream, CancellationToken token)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        cts.CancelAfter(2000);
+        try
+        {
+            byte[] buf = new byte[4096];
+            int n = await stream.ReadAsync(buf, cts.Token).ConfigureAwait(false);
+            return n > 0 ? buf[..n] : null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task<(TcpClient? Upstream, byte[]? Socks5Reply)> ConnectBackendWithFailoverAsync(
