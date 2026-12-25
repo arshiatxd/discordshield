@@ -1,5 +1,6 @@
 package com.discordshield.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.discordshield.app.BuildConfig
 import com.discordshield.app.R
+import com.discordshield.app.engine.ImportedProxyEntry
 import com.discordshield.app.engine.RegionCatalog
 import com.discordshield.app.engine.UpdateInfo
 import com.discordshield.app.model.ConnectionPhase
@@ -84,6 +86,12 @@ fun MainScreen(
     customProxyTesting: Boolean,
     customProxyStatus: String,
     customProxyStatusOk: Boolean?,
+    showCustomProxy: Boolean,
+    importedEntries: List<ImportedProxyEntry>,
+    importedIndex: Int,
+    onShowCustomProxyChange: (Boolean) -> Unit,
+    onCustomProxyImportFile: () -> Unit,
+    onImportedSelect: (Int) -> Unit,
     onConnectClick: () -> Unit,
     onCancelClick: () -> Unit,
     onRegionSelected: (RegionOption) -> Unit,
@@ -108,8 +116,19 @@ fun MainScreen(
     var showRegionDropdown by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
-    var showCustomProxy by remember { mutableStateOf(false) }
     var showGitHubLabel by remember { mutableStateOf(false) }
+
+    BackHandler(
+        enabled = showCustomProxy || showPrivacy || showRegionDropdown || showMenu || (updateInfo != null && !updateDownloading)
+    ) {
+        when {
+            showCustomProxy -> if (!customProxyTesting) onShowCustomProxyChange(false)
+            showPrivacy -> showPrivacy = false
+            showRegionDropdown -> showRegionDropdown = false
+            showMenu -> showMenu = false
+            updateInfo != null && !updateDownloading -> onUpdateLater()
+        }
+    }
 
     val purpleAlpha by animateFloatAsState(
         targetValue = if (isConnected) 1f else 0f,
@@ -523,7 +542,7 @@ fun MainScreen(
                 onOpenCustomProxy = {
                     showMenu = false
                     onCustomProxyOpened()
-                    showCustomProxy = true
+                    onShowCustomProxyChange(true)
                 },
                 onCopyDiagnostics = {
                     showMenu = false
@@ -544,16 +563,20 @@ fun MainScreen(
                 testing = customProxyTesting,
                 statusText = customProxyStatus,
                 statusSuccess = customProxyStatusOk,
+                importedEntries = importedEntries,
+                importedIndex = importedIndex,
                 onEnabledChange = onCustomProxyEnabledChange,
                 onUriChange = onCustomProxyUriChange,
+                onImportFile = onCustomProxyImportFile,
+                onImportedSelect = onImportedSelect,
                 onPaste = onCustomProxyPaste,
                 onClear = onCustomProxyClear,
                 onTest = onCustomProxyTest,
                 onSave = {
                     onCustomProxySave()
-                    showCustomProxy = false
+                    onShowCustomProxyChange(false)
                 },
-                onClose = { showCustomProxy = false }
+                onClose = { onShowCustomProxyChange(false) }
             )
         }
 

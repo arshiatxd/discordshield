@@ -33,7 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.discordshield.app.engine.ImportedProxyEntry
 import com.discordshield.app.engine.ProxyUriParser
 import com.discordshield.app.engine.UpdateInfo
 import com.discordshield.app.model.RegionOption
@@ -78,13 +81,28 @@ fun RegionDropdownOverlay(
                 .clip(RoundedCornerShape(22.dp))
                 .background(ShieldColors.SurfaceDark)
                 .border(1.dp, ShieldColors.FrameBorder, RoundedCornerShape(22.dp))
-                .padding(6.dp)
+                .padding(8.dp)
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
                     onClick = {}
                 )
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Select Region",
+                    color = ShieldColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                ModalCloseButton(onClick = onDismiss)
+            }
             LazyColumn {
                 items(regions, key = { it.code }) { region ->
                     val selected = region.code == selectedCode
@@ -194,8 +212,12 @@ fun CustomProxyModalOverlay(
     testing: Boolean,
     statusText: String,
     statusSuccess: Boolean?,
+    importedEntries: List<ImportedProxyEntry>,
+    importedIndex: Int,
     onEnabledChange: (Boolean) -> Unit,
     onUriChange: (String) -> Unit,
+    onImportFile: () -> Unit,
+    onImportedSelect: (Int) -> Unit,
     onPaste: () -> Unit,
     onClear: () -> Unit,
     onTest: () -> Unit,
@@ -213,7 +235,7 @@ fun CustomProxyModalOverlay(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = onClose
+                onClick = { if (!testing) onClose() }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -230,15 +252,22 @@ fun CustomProxyModalOverlay(
                     onClick = {}
                 )
         ) {
-            Text(
-                text = "Custom Proxy / V2Ray",
-                color = ShieldColors.TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Custom Proxy / V2Ray",
+                    color = ShieldColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                ModalCloseButton(enabled = !testing, onClick = onClose)
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Route through your own vless://, vmess://, trojan://, ss://, socks5://, http:// URI, or Xray JSON.",
+                text = "Paste a URI, tap Import, or share a proxy file (.json, .txt, .yaml, .sub) to Discord Shield.",
                 color = ShieldColors.TextMuted,
                 fontSize = 11.3.sp,
                 lineHeight = 15.5.sp
@@ -302,7 +331,8 @@ fun CustomProxyModalOverlay(
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    SmallChipButton("Import", onImportFile)
                     SmallChipButton("Paste", onPaste)
                     SmallChipButton("Clear", onClear)
                 }
@@ -337,6 +367,41 @@ fun CustomProxyModalOverlay(
                     cursorBrush = SolidColor(ShieldColors.BlurpleLight),
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            if (importedEntries.size > 1) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val activeEntry = importedEntries.getOrElse(importedIndex) { importedEntries[0] }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ShieldColors.SurfaceCard)
+                        .border(1.dp, ShieldColors.SurfaceCardBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SmallChipButton("\u2039") {
+                        val prev = if (importedIndex <= 0) importedEntries.lastIndex else importedIndex - 1
+                        onImportedSelect(prev)
+                    }
+                    Text(
+                        text = "${importedIndex + 1}/${importedEntries.size} \u2022 ${activeEntry.label}",
+                        color = ShieldColors.TextSecondary,
+                        fontSize = 10.8.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp)
+                    )
+                    SmallChipButton("\u203A") {
+                        val next = if (importedIndex >= importedEntries.lastIndex) 0 else importedIndex + 1
+                        onImportedSelect(next)
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -451,12 +516,19 @@ fun PrivacyModalOverlay(
                     onClick = {}
                 )
         ) {
-            Text(
-                text = "Privacy Policy",
-                color = ShieldColors.TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Privacy Policy",
+                    color = ShieldColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                ModalCloseButton(onClick = onClose)
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "Discord Shield runs entirely on your device.",
@@ -546,18 +618,27 @@ fun UpdateModalOverlay(
                 .border(1.dp, ShieldColors.FrameBorder, RoundedCornerShape(24.dp))
                 .padding(horizontal = 22.dp, vertical = 20.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ShieldColors.SelectedTint)
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "UPDATE AVAILABLE",
-                    color = ShieldColors.BlurpleLight,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ShieldColors.SelectedTint)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "UPDATE AVAILABLE",
+                        color = ShieldColors.BlurpleLight,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (!downloading) {
+                    ModalCloseButton(onClick = onLater)
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
@@ -630,6 +711,40 @@ fun UpdateModalOverlay(
                     onClick = onUpdate
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ModalCloseButton(
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(RoundedCornerShape(9.dp))
+            .background(ShieldColors.SurfaceCard)
+            .border(1.dp, ShieldColors.SurfaceBorder, RoundedCornerShape(9.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(10.dp)) {
+            drawLine(
+                color = ShieldColors.TextMuted,
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+                strokeWidth = 1.8.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = ShieldColors.TextMuted,
+                start = Offset(size.width, 0f),
+                end = Offset(0f, size.height),
+                strokeWidth = 1.8.dp.toPx(),
+                cap = StrokeCap.Round
+            )
         }
     }
 }

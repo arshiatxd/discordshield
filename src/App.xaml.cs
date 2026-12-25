@@ -31,6 +31,7 @@ namespace DiscordTunnel
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            string? openArg = ExtractOpenArg(e.Args);
             bool createdNew;
             try
             {
@@ -43,21 +44,32 @@ namespace DiscordTunnel
 
             if (!createdNew)
             {
-                SignalExistingInstance();
+                SignalExistingInstance(openArg);
                 Shutdown(0);
                 return;
             }
 
             StartActivationListeners();
 
-            var mainWindow = new MainWindow();
+            var mainWindow = new MainWindow(openArg);
             MainWindow = mainWindow;
             mainWindow.Show();
 
             base.OnStartup(e);
         }
 
-        private static void SignalExistingInstance()
+        private static string? ExtractOpenArg(string[] args)
+        {
+            foreach (string arg in args)
+            {
+                if (string.IsNullOrWhiteSpace(arg)) continue;
+                if (arg.StartsWith("--", StringComparison.Ordinal)) continue;
+                return arg;
+            }
+            return null;
+        }
+
+        private static void SignalExistingInstance(string? openArg)
         {
             bool signaled = false;
 
@@ -65,7 +77,8 @@ namespace DiscordTunnel
             {
                 using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
                 pipe.Connect(600);
-                byte[] msg = Encoding.UTF8.GetBytes("SHOW");
+                string payload = !string.IsNullOrWhiteSpace(openArg) ? $"OPEN:{openArg}" : "SHOW";
+                byte[] msg = Encoding.UTF8.GetBytes(payload);
                 pipe.Write(msg, 0, msg.Length);
                 pipe.Flush();
                 signaled = true;
@@ -130,11 +143,21 @@ namespace DiscordTunnel
                             PipeOptions.Asynchronous
                         );
                         await server.WaitForConnectionAsync(token).ConfigureAwait(false);
-                        byte[] buffer = new byte[16];
-                        int read = await server.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
-                        if (read > 0)
+                        using var ms = new MemoryStream();
+                        byte[] buffer = new byte[1024];
+                        int total = 0;
+                        while (total < 8192)
                         {
-                            DispatchRestore();
+                            int read = await server.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                            if (read <= 0) break;
+                            int toWrite = Math.Min(read, 8192 - total);
+                            ms.Write(buffer, 0, toWrite);
+                            total += toWrite;
+                        }
+                        if (ms.Length > 0)
+                        {
+                            string payload = Encoding.UTF8.GetString(ms.ToArray()).Trim();
+                            DispatchActivate(payload);
                         }
                     }
                     catch (OperationCanceledException)
@@ -149,13 +172,19 @@ namespace DiscordTunnel
             }, token);
         }
 
-        private void DispatchRestore()
+        private void DispatchRestore() => DispatchActivate("SHOW");
+
+        private void DispatchActivate(string payload)
         {
             Dispatcher.BeginInvoke(() =>
             {
                 if (MainWindow is MainWindow window)
                 {
                     window.RestoreWindow();
+                    if (payload.StartsWith("OPEN:", StringComparison.Ordinal) && payload.Length > 5)
+                    {
+                        window.ImportFromExternalArg(payload[5..]);
+                    }
                 }
             });
         }

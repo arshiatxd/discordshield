@@ -7,17 +7,23 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Navigation;
+using System.Windows.Threading;
 using DiscordTunnel.Models;
 using DiscordTunnel.Services;
 using Application = System.Windows.Application;
 using Button = System.Windows.Controls.Button;
 using Clipboard = System.Windows.Clipboard;
+using DataFormats = System.Windows.DataFormats;
+using DragDropEffects = System.Windows.DragDropEffects;
+using DragEventArgs = System.Windows.DragEventArgs;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MessageBox = System.Windows.MessageBox;
 using Point = System.Windows.Point;
@@ -26,11 +32,32 @@ namespace DiscordTunnel
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "2.0.0";
+        private const string AppVersion = "2.0.1";
         private const string RegistryPath = @"Software\DiscordShield";
         private const string RegistryRegionValue = "Region";
+        private const string RegistryMinimizeToTrayValue = "MinimizeToTray";
         private const string RegistryCustomProxyEnabledValue = "CustomProxyEnabled";
         private const string RegistryCustomProxyUriValue = "CustomProxyUri";
+
+        private const int WM_DROPFILES = 0x0233;
+        private const uint WM_COPYGLOBALDATA = 0x0049;
+        private const uint WM_COPYDATA = 0x004A;
+        private const uint MSGFLT_ALLOW = 1;
+
+        [DllImport("ole32.dll")]
+        private static extern int RevokeDragDrop(IntPtr hWnd);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint DragQueryFileW(IntPtr hDrop, uint iFile, StringBuilder? lpszFile, uint cch);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragFinish(IntPtr hDrop);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint msg, uint action, IntPtr changeFilterStruct);
 
         private readonly IReadOnlyList<RegionOption> _regions = RegionCatalog.All;
         private readonly CleanDnsService _dnsService = new();
@@ -43,9 +70,14 @@ namespace DiscordTunnel
 
         private bool _isConnected;
         private bool _shutdownComplete;
+        private bool _isInitializing = true;
+        private string? _pendingImportArg;
         private bool _customProxyEnabled;
         private string _customProxyUri = string.Empty;
         private bool _customProxyTesting;
+        private IReadOnlyList<ImportedProxyEntry> _importedEntries = Array.Empty<ImportedProxyEntry>();
+        private int _importedIndex;
+        private bool _suppressImportReset;
         private CancellationTokenSource? _customProxyTestCts;
         private int _isProcessing;
         private int _selectedRegionIndex;
@@ -66,13 +98,16 @@ namespace DiscordTunnel
         private CancellationTokenSource? _pingCts;
         private CancellationTokenSource? _connectCts;
 
-        public MainWindow()
+        public MainWindow(string? initialImportArg = null)
         {
+            _pendingImportArg = initialImportArg;
             _socksRelay = new SocksRelayService(_dnsService, 1080);
             _dnsGate = new DnsGateService(_dnsService);
 
             InitializeComponent();
             InitializeVisuals();
+            MinimizeToTrayCheckBox.IsChecked = LoadMinimizeToTraySetting();
+            _isInitializing = false;
 
             RegionList.ItemsSource = _regions;
             LoadCustomProxySettings();
@@ -92,7 +127,143 @@ namespace DiscordTunnel
             {
                 PlayEntrance();
                 _ = CheckForUpdatesAsync();
+                if (!string.IsNullOrWhiteSpace(_pendingImportArg))
+                {
+                    string pending = _pendingImportArg;
+                    _pendingImportArg = null;
+                    ImportFromExternalArg(pending);
+                }
             };
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            if (IsProcessElevated())
+            {
+                HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => EnableElevatedFileDrop(hwnd));
+            }
+            else
+            {
+                AllowDrop = true;
+                PreviewDragEnter += Window_PreviewDragOver;
+                PreviewDragOver += Window_PreviewDragOver;
+                PreviewDragLeave += Window_PreviewDragLeave;
+                PreviewDrop += Window_PreviewDrop;
+            }
+        }
+
+        private static void EnableElevatedFileDrop(IntPtr hwnd)
+        {
+            try { _ = RevokeDragDrop(hwnd); } catch { }
+            try
+            {
+                ChangeWindowMessageFilterEx(hwnd, (uint)WM_DROPFILES, MSGFLT_ALLOW, IntPtr.Zero);
+                ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, IntPtr.Zero);
+                ChangeWindowMessageFilterEx(hwnd, WM_COPYGLOBALDATA, MSGFLT_ALLOW, IntPtr.Zero);
+            }
+            catch { }
+            try { DragAcceptFiles(hwnd, true); } catch { }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_DROPFILES)
+            {
+                try
+                {
+                    uint count = DragQueryFileW(wParam, 0xFFFFFFFF, null, 0);
+                    if (count > 0)
+                    {
+                        uint chars = DragQueryFileW(wParam, 0, null, 0);
+                        if (chars > 0)
+                        {
+                            var sb = new StringBuilder((int)chars + 2);
+                            DragQueryFileW(wParam, 0, sb, chars + 1);
+                            string droppedPath = sb.ToString();
+                            Dispatcher.BeginInvoke(() => ImportProxyFromFile(droppedPath));
+                        }
+                    }
+                }
+                finally
+                {
+                    DragFinish(wParam);
+                }
+                handled = true;
+            }
+            return IntPtr.Zero;
+        }
+
+        private void Window_PreviewDragOver(object sender, DragEventArgs e)
+        {
+            bool supported = e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(DataFormats.UnicodeText);
+            if (supported)
+            {
+                e.Effects = DragDropEffects.Copy;
+                DropOverlay.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void Window_PreviewDragLeave(object sender, DragEventArgs e)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void Window_PreviewDrop(object sender, DragEventArgs e)
+        {
+            DropOverlay.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+
+            if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                ImportProxyFromFile(files[0]);
+                return;
+            }
+
+            if (e.Data.GetDataPresent(DataFormats.UnicodeText) && e.Data.GetData(DataFormats.UnicodeText) is string droppedText && !string.IsNullOrWhiteSpace(droppedText))
+            {
+                ImportProxyFromText(droppedText, "Dropped text");
+            }
+        }
+
+        private static bool LoadMinimizeToTraySetting()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RegistryPath);
+                if (key?.GetValue(RegistryMinimizeToTrayValue) is int flag)
+                {
+                    return flag != 0;
+                }
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+
+            return true;
+        }
+
+        private static void SaveMinimizeToTraySetting(bool enabled)
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RegistryPath);
+                key?.SetValue(RegistryMinimizeToTrayValue, enabled ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException) { }
+        }
+
+        private void MinimizeToTrayCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+            SaveMinimizeToTraySetting(MinimizeToTrayCheckBox.IsChecked == true);
         }
 
         private void Window_MouseDown(object sender, MouseButtonEventArgs e)
@@ -445,12 +616,18 @@ namespace DiscordTunnel
         private void CustomProxyMenuItem_Click(object sender, RoutedEventArgs e)
         {
             ClosePanel();
+            ClearImportedEntries();
             CustomProxyEnabledCheck.IsChecked = _customProxyEnabled;
-            CustomProxyUriBox.Text = _customProxyUri;
+            SetCustomProxyUriTextWithoutReset(_customProxyUri);
             CustomProxyStatus.Visibility = Visibility.Collapsed;
             CustomProxyStatus.Text = string.Empty;
             UpdateCustomProxyPreview();
             ShowCustomProxy();
+        }
+
+        private void CustomProxyCloseBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (!_customProxyTesting) HideCustomProxy();
         }
 
         private void CustomProxyModal_BackgroundMouseDown(object sender, MouseButtonEventArgs e)
@@ -458,7 +635,147 @@ namespace DiscordTunnel
             if (e.OriginalSource == CustomProxyModal && !_customProxyTesting) HideCustomProxy();
         }
 
-        private void CustomProxyUriBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateCustomProxyPreview();
+        private void CustomProxyUriBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!_suppressImportReset)
+            {
+                ClearImportedEntries();
+            }
+            UpdateCustomProxyPreview();
+        }
+
+        private void SetCustomProxyUriTextWithoutReset(string text)
+        {
+            _suppressImportReset = true;
+            try
+            {
+                CustomProxyUriBox.Text = text;
+            }
+            finally
+            {
+                _suppressImportReset = false;
+            }
+        }
+
+        private void ClearImportedEntries()
+        {
+            _importedEntries = Array.Empty<ImportedProxyEntry>();
+            _importedIndex = 0;
+            CustomProxyMultiBar.Visibility = Visibility.Collapsed;
+            CustomProxyMultiLabel.Text = string.Empty;
+        }
+
+        private void UpdateMultiImportBar()
+        {
+            if (_importedEntries.Count <= 1)
+            {
+                CustomProxyMultiBar.Visibility = Visibility.Collapsed;
+                CustomProxyMultiLabel.Text = string.Empty;
+                return;
+            }
+
+            if (_importedIndex < 0 || _importedIndex >= _importedEntries.Count) _importedIndex = 0;
+            var entry = _importedEntries[_importedIndex];
+            CustomProxyMultiLabel.Text = $"{_importedIndex + 1}/{_importedEntries.Count} \u2022 {entry.Label}";
+            CustomProxyMultiBar.Visibility = Visibility.Visible;
+        }
+
+        private void CustomProxyPrevBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (_importedEntries.Count <= 1) return;
+            _importedIndex = _importedIndex <= 0 ? _importedEntries.Count - 1 : _importedIndex - 1;
+            SetCustomProxyUriTextWithoutReset(_importedEntries[_importedIndex].UriOrJson);
+            CustomProxyStatus.Visibility = Visibility.Collapsed;
+            UpdateMultiImportBar();
+        }
+
+        private void CustomProxyNextBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (_importedEntries.Count <= 1) return;
+            _importedIndex = _importedIndex >= _importedEntries.Count - 1 ? 0 : _importedIndex + 1;
+            SetCustomProxyUriTextWithoutReset(_importedEntries[_importedIndex].UriOrJson);
+            CustomProxyStatus.Visibility = Visibility.Collapsed;
+            UpdateMultiImportBar();
+        }
+
+        private void CustomProxyImportBtn_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Import Proxy Config File",
+                Filter = "Proxy Config Files (*.json;*.txt;*.yaml;*.yml;*.conf;*.sub;*.uri;*.npvt)|*.json;*.txt;*.yaml;*.yml;*.conf;*.sub;*.uri;*.npvt|All Files (*.*)|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                ImportProxyFromFile(dialog.FileName);
+            }
+        }
+
+        public void ImportFromExternalArg(string arg)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(() => ImportFromExternalArg(arg));
+                return;
+            }
+
+            string cleaned = arg.Trim().Trim('"');
+            if (cleaned.Length == 0) return;
+
+            RestoreWindow();
+            if (File.Exists(cleaned))
+            {
+                ImportProxyFromFile(cleaned);
+            }
+            else
+            {
+                ImportProxyFromText(cleaned, "Shared link");
+            }
+        }
+
+        private void ImportProxyFromFile(string path)
+        {
+            bool ok = ProxyFileImporter.TryImportFile(path, out var result, out string error);
+            ApplyImportResult(ok, result, error);
+        }
+
+        private void ImportProxyFromText(string text, string sourceName)
+        {
+            bool ok = ProxyFileImporter.TryImportText(text, sourceName, out var result, out string error);
+            ApplyImportResult(ok, result, error);
+        }
+
+        private void ApplyImportResult(bool ok, ImportedProxyResult? result, string error)
+        {
+            ClosePanel();
+            if (PrivacyModal.Visibility == Visibility.Visible) HidePrivacy();
+            RestoreWindow();
+            if (CustomProxyModal.Visibility != Visibility.Visible) ShowCustomProxy();
+
+            if (ok && result != null && result.Entries.Count > 0)
+            {
+                _importedEntries = result.Entries;
+                _importedIndex = 0;
+                CustomProxyEnabledCheck.IsChecked = true;
+                SetCustomProxyUriTextWithoutReset(result.Entries[0].UriOrJson);
+                UpdateMultiImportBar();
+                CustomProxyStatus.Text = result.Entries.Count == 1
+                    ? $"Imported from {result.SourceName}"
+                    : $"Imported {result.Entries.Count} configs from {result.SourceName}";
+                CustomProxyStatus.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#4ADE80"));
+                CustomProxyStatus.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ClearImportedEntries();
+                CustomProxyStatus.Text = string.IsNullOrWhiteSpace(error) ? "Failed to import proxy file." : error;
+                CustomProxyStatus.Foreground = new System.Windows.Media.SolidColorBrush(Hex("#EF4444"));
+                CustomProxyStatus.Visibility = Visibility.Visible;
+            }
+        }
 
         private void UpdateCustomProxyPreview()
         {
@@ -488,6 +805,7 @@ namespace DiscordTunnel
             {
                 if (Clipboard.ContainsText())
                 {
+                    ClearImportedEntries();
                     CustomProxyUriBox.Text = Clipboard.GetText().Trim();
                     CustomProxyStatus.Visibility = Visibility.Collapsed;
                 }
@@ -497,6 +815,7 @@ namespace DiscordTunnel
 
         private void CustomProxyClearBtn_Click(object sender, RoutedEventArgs e)
         {
+            ClearImportedEntries();
             CustomProxyUriBox.Text = string.Empty;
             CustomProxyStatus.Visibility = Visibility.Collapsed;
             CustomProxyStatus.Text = string.Empty;

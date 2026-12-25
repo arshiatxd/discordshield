@@ -384,7 +384,7 @@ object RegionCatalog {
                 val conn = URL("https://1.1.1.1/cdn-cgi/trace").openConnection() as HttpURLConnection
                 conn.connectTimeout = 900
                 conn.readTimeout = 900
-                conn.setRequestProperty("User-Agent", "DiscordShield/2.0.0")
+                conn.setRequestProperty("User-Agent", "DiscordShield/2.0.1")
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
                 val locLine = body.lineSequence().firstOrNull { it.startsWith("loc=", ignoreCase = true) }

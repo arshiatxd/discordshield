@@ -11,6 +11,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -19,22 +20,30 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.discordshield.app.data.PreferencesStore
+import com.discordshield.app.engine.ImportedProxyEntry
+import com.discordshield.app.engine.ImportedProxyResult
+import com.discordshield.app.engine.ProxyFileImporter
 import com.discordshield.app.engine.UpdateInfo
 import com.discordshield.app.engine.UpdateService
 import com.discordshield.app.engine.XrayRunner
 import com.discordshield.app.model.ConnectionPhase
 import com.discordshield.app.service.DiscordShieldVpnService
 import com.discordshield.app.ui.MainScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -47,6 +56,9 @@ class MainActivity : ComponentActivity() {
     private var updateStatusText by mutableStateOf("")
     private var updatePrimaryLabel by mutableStateOf("Update")
     private var copiedNotice by mutableStateOf(false)
+    private var showCustomProxy by mutableStateOf(false)
+    private var importedEntries by mutableStateOf<List<ImportedProxyEntry>>(emptyList())
+    private var importedIndex by mutableIntStateOf(0)
     private var customProxyEnabled by mutableStateOf(false)
     private var customProxyUri by mutableStateOf("")
     private var customProxyTesting by mutableStateOf(false)
@@ -54,6 +66,14 @@ class MainActivity : ComponentActivity() {
     private var customProxyStatusOk by mutableStateOf<Boolean?>(null)
     private var downloadJob: Job? = null
     private var testJob: Job? = null
+
+    private val openProxyFileLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importProxyFromUri(uri)
+        }
+    }
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -85,6 +105,10 @@ class MainActivity : ComponentActivity() {
         )
         DiscordShieldVpnService.updateSplitTunnel(prefs.splitTunnelEnabled)
 
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
+
         UpdateService.cleanupStaleDownloads(this, minAgeMs = 60_000L)
         lifecycleScope.launch {
             delay(2000L)
@@ -112,6 +136,21 @@ class MainActivity : ComponentActivity() {
                 customProxyTesting = customProxyTesting,
                 customProxyStatus = customProxyStatus,
                 customProxyStatusOk = customProxyStatusOk,
+                showCustomProxy = showCustomProxy,
+                importedEntries = importedEntries,
+                importedIndex = importedIndex,
+                onShowCustomProxyChange = { showCustomProxy = it },
+                onCustomProxyImportFile = {
+                    openProxyFileLauncher.launch(arrayOf("*/*"))
+                },
+                onImportedSelect = { idx ->
+                    if (idx in importedEntries.indices) {
+                        importedIndex = idx
+                        customProxyUri = importedEntries[idx].uriOrJson
+                        customProxyStatus = ""
+                        customProxyStatusOk = null
+                    }
+                },
                 onConnectClick = {
                     val phase = uiState.phase
                     if (phase == ConnectionPhase.CONNECTED) {
@@ -136,6 +175,8 @@ class MainActivity : ComponentActivity() {
                 },
                 onCustomProxyEnabledChange = { customProxyEnabled = it },
                 onCustomProxyUriChange = {
+                    importedEntries = emptyList()
+                    importedIndex = 0
                     customProxyUri = it
                     customProxyStatus = ""
                     customProxyStatusOk = null
@@ -144,12 +185,16 @@ class MainActivity : ComponentActivity() {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
                     if (!clip.isNullOrEmpty()) {
+                        importedEntries = emptyList()
+                        importedIndex = 0
                         customProxyUri = clip
                         customProxyStatus = ""
                         customProxyStatusOk = null
                     }
                 },
                 onCustomProxyClear = {
+                    importedEntries = emptyList()
+                    importedIndex = 0
                     customProxyUri = ""
                     customProxyStatus = ""
                     customProxyStatusOk = null
@@ -180,6 +225,8 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onCustomProxyOpened = {
+                    importedEntries = emptyList()
+                    importedIndex = 0
                     customProxyEnabled = prefs.customProxyEnabled
                     customProxyUri = prefs.customProxyUri
                     customProxyStatus = ""
@@ -213,6 +260,114 @@ class MainActivity : ComponentActivity() {
                     startUpdateDownload(info)
                 }
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                if (streamUri != null) {
+                    importProxyFromUri(streamUri)
+                    return
+                }
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                if (!sharedText.isNullOrBlank()) {
+                    importProxyFromText(sharedText, "Shared text")
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val data = intent.data ?: return
+                val scheme = data.scheme?.lowercase()
+                if (scheme == "vless" || scheme == "vmess" || scheme == "trojan" || scheme == "ss") {
+                    importProxyFromText(data.toString(), "Shared link")
+                } else if (scheme == "content" || scheme == "file") {
+                    importProxyFromUri(data)
+                }
+            }
+        }
+    }
+
+    private fun importProxyFromText(rawText: String, sourceName: String) {
+        applyImportResult(ProxyFileImporter.importText(rawText, sourceName))
+    }
+
+    private fun importProxyFromUri(uri: Uri) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val displayName = resolveDisplayName(uri)
+                    val bytes = readBytesLimited(uri, ProxyFileImporter.MAX_FILE_BYTES + 1)
+                    ProxyFileImporter.importBytes(bytes, displayName).getOrThrow()
+                }
+            }
+            applyImportResult(result)
+        }
+    }
+
+    private fun applyImportResult(result: Result<ImportedProxyResult>) {
+        showCustomProxy = true
+        result.onSuccess { data ->
+            importedEntries = data.entries
+            importedIndex = 0
+            customProxyUri = data.entries[0].uriOrJson
+            customProxyEnabled = true
+            customProxyStatusOk = true
+            customProxyStatus = if (data.entries.size == 1) {
+                "Imported from ${data.sourceName}"
+            } else {
+                "Imported ${data.entries.size} configs from ${data.sourceName}"
+            }
+        }.onFailure { err ->
+            importedEntries = emptyList()
+            importedIndex = 0
+            customProxyStatusOk = false
+            customProxyStatus = err.message ?: "Failed to import proxy file."
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        if (uri.scheme == "content") {
+            runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val name = cursor.getString(idx)
+                            if (!name.isNullOrBlank()) return name
+                        }
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Imported file"
+    }
+
+    private fun readBytesLimited(uri: Uri, maxBytes: Int): ByteArray {
+        val stream = contentResolver.openInputStream(uri)
+            ?: throw IllegalArgumentException("Could not open shared file.")
+        return stream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalArgumentException("File is too large (max 2 MB).")
+                }
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
         }
     }
 

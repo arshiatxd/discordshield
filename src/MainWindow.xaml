@@ -722,7 +722,8 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox x:Name="MinimizeToTrayCheckBox" Grid.Column="0" Style="{StaticResource ToggleSwitchStyle}" IsChecked="True" VerticalAlignment="Center">
+                            <CheckBox x:Name="MinimizeToTrayCheckBox" Grid.Column="0" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center"
+                                      Checked="MinimizeToTrayCheckBox_Changed" Unchecked="MinimizeToTrayCheckBox_Changed">
                                 <TextBlock Text="Minimize to system tray" Foreground="#DBDEE1" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </CheckBox>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
@@ -734,7 +735,7 @@
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock x:Name="Glyph" Text="&#xA9;" Foreground="#80848E" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                     <Grid Margin="4,0,0,0" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="VersionText" Text="v2.0.0" Foreground="#80848E" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                                        <TextBlock x:Name="VersionText" Text="v2.0.1" Foreground="#80848E" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"/>
                                                         <TextBlock x:Name="Caption" Text="GitHub" Foreground="#8EA1FF" FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center" Visibility="Hidden"/>
                                                     </Grid>
                                                 </StackPanel>
@@ -836,8 +837,14 @@
                             <DropShadowEffect BlurRadius="28" ShadowDepth="8" Opacity="0.6" Color="#000000"/>
                         </Border.Effect>
                         <StackPanel>
-                            <TextBlock Text="Custom Proxy / V2Ray" Foreground="#F2F3F5" FontSize="17" FontWeight="Bold" Margin="0,0,0,6"/>
-                            <TextBlock Text="Route Discord through your own vless://, vmess://, trojan://, ss://, socks5://, http:// URI, or Xray JSON." Foreground="#949BA4" FontSize="11.2" TextWrapping="Wrap" LineHeight="15.5" Margin="0,0,0,12"/>
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock Text="Custom Proxy / V2Ray" Foreground="#F2F3F5" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"/>
+                                <Button x:Name="CustomProxyCloseBtn" Style="{StaticResource TitleBarButtonStyle}" Width="28" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        AutomationProperties.Name="Close" Click="CustomProxyCloseBtn_Click" ToolTip="Close">
+                                    <Path Data="M 0 0 L 9 9 M 9 0 L 0 9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="None"/>
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="Paste a URI, click Import, or drag &amp; drop a proxy file (.json, .txt, .yaml, .sub) onto this window." Foreground="#949BA4" FontSize="11.2" TextWrapping="Wrap" LineHeight="15.5" Margin="0,0,0,12"/>
                             <Border Background="#18191C" BorderBrush="#2B2D31" BorderThickness="1" CornerRadius="14" Padding="12,9" Margin="0,0,0,12">
                                 <CheckBox x:Name="CustomProxyEnabledCheck" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center">
                                     <TextBlock Text="Use Custom Proxy / V2Ray" Foreground="#DBDEE1" FontSize="12.2" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -846,7 +853,16 @@
                             <Grid Margin="0,0,0,6">
                                 <TextBlock Text="Proxy URI or JSON" Foreground="#DBDEE1" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button Content="Paste" Click="CustomProxyPasteBtn_Click" Foreground="#DBDEE1" Background="#2B2D31" BorderBrush="#3F4147" BorderThickness="1" FontSize="10.5" FontWeight="SemiBold" Padding="9,3" Margin="0,0,6,0" Cursor="Hand">
+                                    <Button x:Name="CustomProxyImportBtn" Content="Import" Click="CustomProxyImportBtn_Click" Foreground="#DBDEE1" Background="#2B2D31" BorderBrush="#3F4147" BorderThickness="1" FontSize="10.5" FontWeight="SemiBold" Padding="9,3" Margin="0,0,5,0" Cursor="Hand">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                    <Button Content="Paste" Click="CustomProxyPasteBtn_Click" Foreground="#DBDEE1" Background="#2B2D31" BorderBrush="#3F4147" BorderThickness="1" FontSize="10.5" FontWeight="SemiBold" Padding="9,3" Margin="0,0,5,0" Cursor="Hand">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
@@ -867,9 +883,37 @@
                                 </StackPanel>
                             </Grid>
                             <Border Background="#141518" BorderBrush="#3F4147" BorderThickness="1" CornerRadius="14" Padding="10,8" Height="96" Margin="0,0,0,8">
-                                <TextBox x:Name="CustomProxyUriBox" Background="Transparent" BorderThickness="0" Foreground="#F2F3F5" CaretBrush="#8EA1FF"
+                                <TextBox x:Name="CustomProxyUriBox" AllowDrop="False" Background="Transparent" BorderThickness="0" Foreground="#F2F3F5" CaretBrush="#8EA1FF"
                                          FontSize="11" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                                          TextChanged="CustomProxyUriBox_TextChanged"/>
+                            </Border>
+                            <Border x:Name="CustomProxyMultiBar" Visibility="Collapsed" Background="#18191C" BorderBrush="#2B2D31" BorderThickness="1" CornerRadius="10" Padding="8,4" Margin="0,0,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="CustomProxyPrevBtn" Grid.Column="0" Content="&#x2039;" Click="CustomProxyPrevBtn_Click" Foreground="#DBDEE1" Background="#2B2D31" BorderBrush="#3F4147" BorderThickness="1" FontSize="12" FontWeight="Bold" Width="26" Height="22" Cursor="Hand">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                    <TextBlock x:Name="CustomProxyMultiLabel" Grid.Column="1" Foreground="#DBDEE1" FontSize="10.8" FontWeight="Medium" VerticalAlignment="Center" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="8,0"/>
+                                    <Button x:Name="CustomProxyNextBtn" Grid.Column="2" Content="&#x203A;" Click="CustomProxyNextBtn_Click" Foreground="#DBDEE1" Background="#2B2D31" BorderBrush="#3F4147" BorderThickness="1" FontSize="12" FontWeight="Bold" Width="26" Height="22" Cursor="Hand">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+                                </Grid>
                             </Border>
                             <TextBlock x:Name="CustomProxyPreview" Text="No custom proxy configured." Foreground="#80848E" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
                             <TextBlock x:Name="CustomProxyStatus" Visibility="Collapsed" Foreground="#B5BAC1" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
@@ -917,6 +961,15 @@
                                 <Hyperlink NavigateUri="https://dotnet.microsoft.com/en-us/download/dotnet/10.0" RequestNavigate="ExternalLink_RequestNavigate" Foreground="#8EA1FF" TextDecorations="None">Microsoft .NET 10 Desktop Runtime</Hyperlink><Run>.</Run>
                             </TextBlock>
                             <Button x:Name="PrivacyCloseBtn" Style="{StaticResource PrimaryButtonStyle}" Click="PrivacyCloseBtn_Click" Content="Close" Height="40" FontSize="14" Background="#5865F2"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Grid x:Name="DropOverlay" Visibility="Collapsed" IsHitTestVisible="False" Background="#CC0E1015">
+                    <Border Margin="18" CornerRadius="30" BorderBrush="#5865F2" BorderThickness="2" Background="#1F5865F2">
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <TextBlock Text="Drop proxy file to import" Foreground="#FFFFFF" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center"/>
+                            <TextBlock Text=".json  &#x2022;  .txt  &#x2022;  .yaml  &#x2022;  .sub  &#x2022;  .conf" Foreground="#D0D4FF" FontSize="11.5" HorizontalAlignment="Center" Margin="0,6,0,0"/>
                         </StackPanel>
                     </Border>
                 </Grid>

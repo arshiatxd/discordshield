@@ -204,7 +204,7 @@ public sealed class CustomProxyService : IDisposable
 
             var sw = Stopwatch.StartNew();
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://discord.com/api/v9/gateway");
-            req.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DiscordShield/2.0.0");
+            req.Headers.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DiscordShield/2.0.1");
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
             string body = await resp.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             sw.Stop();

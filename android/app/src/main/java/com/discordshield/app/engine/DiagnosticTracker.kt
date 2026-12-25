@@ -18,7 +18,7 @@ class DiagnosticTracker {
 
     private val lock = Any()
     private val steps = mutableListOf<StepRecord>()
-    private var appVersion = "2.0.0"
+    private var appVersion = "2.0.1"
     private var regionCode = "AUTO"
     private var networkType = "Wi-Fi"
     private var customProxyStatus = "off"
